@@ -59,6 +59,18 @@ jobs:
           docker save fractum:v2-final --output dist/fractum-image.tar
           docker image inspect --format '{{.Id}}' fractum:v2-final > image-id.txt
 
+      - name: Tool manifest (signed afterwards by the holder of the release key)
+        # Computed by the image itself, from the /app that encrypt copies into
+        # every share archive. The key never reaches CI: the holder checks the
+        # attestation, signs, and adds TOOL_MANIFEST.sha256.asc to the release.
+        run: >-
+          docker run --rm --network none -v "$PWD/dist:/dist:ro" --entrypoint python3 fractum:v2-final
+          -I -c "import sys; from pathlib import Path;
+          from src.shares.archive import fractum_home, tool_manifest;
+          sys.stdout.write(tool_manifest(fractum_home(), Path('/dist/fractum-image.tar'), sys.argv[1]))"
+          "$(cat image-id.txt)" > TOOL_MANIFEST.sha256
+          && mv TOOL_MANIFEST.sha256 dist/ && cat dist/TOOL_MANIFEST.sha256
+
       - name: Suite
         run: |
           docker build -f tests/Dockerfile -t fractum-v2-tests .
@@ -156,7 +168,12 @@ jobs:
             echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY \\"
             echo '  --predicate-type https://fractum.katvio.com/attestations/release-controls/v1'
             echo "git tag -v $TAG   # key D009F6290DCFDAB6, https://fractum.katvio.com/fractum-signing-key.asc"
+            echo 'gpg --verify TOOL_MANIFEST.sha256.asc TOOL_MANIFEST.sha256'
             echo '```'
+            echo
+            echo 'Put fractum-image.tar, TOOL_MANIFEST.sha256 and TOOL_MANIFEST.sha256.asc in the same'
+            echo 'directory and pass --image-tar: every share archive then carries the signed manifest,'
+            echo 'which bootstrap-linux.sh checks before loading the image.'
             echo
             echo '## Controls of this commit'
             echo

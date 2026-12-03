@@ -77,6 +77,27 @@ def encrypt(
     created = now.strftime("%Y-%m-%d %H:%M")
     stamp = now.strftime("%Y%m%d-%H%M")
 
+    # The image and its signed manifest are checked before anything is written:
+    # a refusal after the .enc would leave a file whose key is already gone.
+    tar: Optional[Path] = None
+    tar_sha256 = ""
+    signed = None
+    if not existing_shares:
+        given = image_tar or os.environ.get("FRACTUM_IMAGE_TAR")
+        tar = Path(given) if given else None
+        if tar is not None and not tar.is_file():
+            raise UsageError(f"image archive {tar} not found")
+        if tar is None:
+            warnings.append("no fractum-image.tar given: archives hold no Docker image")
+        else:
+            tar_sha256 = archive._sha256_file(tar)
+            signed = archive.signed_manifest(tar, tar_sha256)
+            if signed is None:
+                warnings.append(
+                    f"no {archive.MANIFEST} and {archive.SIGNATURE} beside {tar.name}: "
+                    "holders will have to check the image's origin themselves "
+                    "and run bootstrap-linux.sh --unsigned")
+
     shares: List[Share] = []
     if existing_shares:
         found, rejected = archive.collect_shares(Path(existing_shares))
@@ -111,19 +132,17 @@ def encrypt(
         if not existing_shares:
             out = Path(out_dir)
             out.mkdir(mode=0o700, parents=True, exist_ok=True)
-            tar = Path(image_tar or os.environ.get("FRACTUM_IMAGE_TAR", "")) if (image_tar or os.environ.get("FRACTUM_IMAGE_TAR")) else None
-            if tar is not None and not tar.is_file():
-                raise UsageError(f"image archive {tar} not found")
-            if tar is None:
-                warnings.append("no fractum-image.tar given: archives hold no Docker image")
             machine = machine_json()
             tool_hashes = dict(machine.get("tool_integrity", {}))  # type: ignore[arg-type]
+            if tar is not None:
+                tool_hashes["fractum-image.tar"] = tar_sha256
             pieces = shamir.split(key, threshold, total)
             try:
                 for i, data in enumerate(pieces, start=1):
                     sh = Share(number=i, data=data, set_id=set_id, threshold=threshold, total=total, label=label)
                     archives.append(archive.write_share_archive(
                         out, sh, stamp, created, machine, tar, enc_path if with_enc else None, tool_hashes,
+                        signed,
                     ))
             except BaseException:
                 for a in archives:

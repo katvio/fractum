@@ -38,6 +38,12 @@ TOOL_DIRS = ["src", "packages", "vectors"]
 SKIP_PARTS = {"__pycache__", ".pytest_cache"}
 SKIP_SUFFIXES = {".so", ".pyc"}
 
+# Published with each release next to fractum-image.tar, then signed by the
+# holder of the release key. It cannot live in the image: it names the image ID.
+MANIFEST = "TOOL_MANIFEST.sha256"
+SIGNATURE = MANIFEST + ".asc"
+IMAGE_ENTRY = "@image"
+
 
 def fractum_home() -> Path:
     return Path(os.environ.get("FRACTUM_HOME", Path(__file__).resolve().parents[2]))
@@ -72,6 +78,34 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def tool_manifest(home: Path, image_tar: Path, image_id: str) -> str:
+    """What the release key signs: every tool file of an archive, the image archive, the image ID.
+
+    bootstrap-linux.sh checks the files with sha256sum and the loaded image
+    against the @image line.
+    """
+    lines = [f"{_sha256_file(p)}  {arc}" for arc, p in _tool_entries(home)]
+    lines.append(f"{_sha256_file(image_tar)}  fractum-image.tar")
+    lines.append(f"{image_id}  {IMAGE_ENTRY}")
+    return "\n".join(lines) + "\n"
+
+
+def signed_manifest(image_tar: Path, tar_sha256: str) -> Optional[Tuple[Path, Path]]:
+    """The manifest and its signature beside the image archive, or None if either is missing.
+
+    A manifest that does not name this image archive is refused: copied into
+    every share archive, it would make bootstrap-linux.sh fail for every holder.
+    """
+    manifest, signature = image_tar.with_name(MANIFEST), image_tar.with_name(SIGNATURE)
+    if not (manifest.is_file() and signature.is_file()):
+        return None
+    listed = [line.split("  ", 1)[0] for line in manifest.read_text().splitlines()
+              if line.endswith("  fractum-image.tar")]
+    if listed != [tar_sha256]:
+        raise UsageError(f"{manifest} does not describe {image_tar}: take both from the same release")
+    return manifest, signature
+
+
 def write_share_archive(
     out_dir: Path,
     share: Share,
@@ -81,6 +115,7 @@ def write_share_archive(
     image_tar: Optional[Path],
     enc_path: Optional[Path],
     tool_hashes: Dict[str, str],
+    signed: Optional[Tuple[Path, Path]] = None,
 ) -> Path:
     path = out_dir / archive_name(share, stamp)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -108,6 +143,9 @@ def write_share_archive(
                 # Already compressed layers: deflate gains almost nothing.
                 zf.write(image_tar, "fractum-image.tar", compress_type=zipfile.ZIP_STORED)
                 sums.append((tool_hashes.get("fractum-image.tar") or _sha256_file(image_tar), "fractum-image.tar"))
+            for p in signed or ():
+                zf.write(p, p.name)
+                sums.append((_sha256_file(p), p.name))
             if enc_path is not None:
                 zf.write(enc_path, enc_path.name, compress_type=zipfile.ZIP_STORED)
                 sums.append((_sha256_file(enc_path), enc_path.name))

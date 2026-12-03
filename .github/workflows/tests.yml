@@ -47,6 +47,9 @@ jobs:
           docker run --rm --network none --user root --cap-add SYS_PTRACE
           --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I tests/memscan.py
 
+      - name: Release signature checked by bootstrap-linux.sh (throwaway key)
+        run: sh tests/signature.sh
+
       - name: Offline path (docker load from a share archive, published vectors)
         run: sh tests/offline.sh fractum:v2-final
 

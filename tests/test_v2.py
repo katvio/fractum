@@ -291,6 +291,40 @@ def test_share_txt_and_archive_name(work):
     assert (Path("shares") / names[0]).stat().st_mode & 0o777 == 0o600
 
 
+def test_signed_manifest_follows_the_image(work):
+    from src.shares import archive
+
+    src = make_zip(work / "in.zip")
+    tar = work / "fractum-image.tar"
+    tar.write_bytes(os.urandom(2048))
+    r = cli.encrypt(str(src), 2, 2, "plain", out_dir="unsigned", image_tar=str(tar))
+    assert any("--unsigned" in w for w in r.warnings)
+    assert archive.MANIFEST not in zipfile.ZipFile(next(Path("unsigned").iterdir())).namelist()
+
+    manifest = archive.tool_manifest(archive.fractum_home(), tar, "sha256:" + "ab" * 32)
+    (work / archive.MANIFEST).write_text(manifest)
+    (work / archive.SIGNATURE).write_text("-----BEGIN PGP SIGNATURE-----\n")
+    src2 = make_zip(work / "in2.zip")
+    r = cli.encrypt(str(src2), 2, 2, "signed", out_dir="signed", image_tar=str(tar))
+    assert not any("--unsigned" in w for w in r.warnings)
+    for p in Path("signed").iterdir():
+        z = zipfile.ZipFile(p)
+        assert z.read(archive.MANIFEST).decode() == manifest
+        assert archive.SIGNATURE in z.namelist()
+        # Every tool file of the archive is named by the manifest, with its hash.
+        signed = dict(reversed(line.split("  ", 1)) for line in manifest.splitlines())
+        per_archive = {"share.txt", "machine.json", "bip39-english.txt", "CHECKSUMS.sha256",
+                       archive.MANIFEST, archive.SIGNATURE}
+        for n in set(z.namelist()) - per_archive:
+            assert signed[n] == hashlib.sha256(z.read(n)).hexdigest(), n
+
+    # A manifest from another release is refused before any archive is written.
+    tar.write_bytes(os.urandom(2048))
+    with pytest.raises(UsageError, match="does not describe"):
+        cli.encrypt(str(make_zip(work / "in3.zip")), 2, 2, "other", out_dir="other", image_tar=str(tar))
+    assert not Path("other").exists() and not (work / "in3.zip.enc").exists()
+
+
 def test_no_share_in_clear_on_disk(work):
     src, r = encrypt(work)
     for p in work.rglob("*"):

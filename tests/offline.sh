@@ -44,9 +44,11 @@ cp "$work/holder/share.txt" "$work/holder/shares/mine.txt"
 cp "$work/other/share.txt" "$work/holder/shares/received.txt"
 chmod -R a+rwX "$work/holder"
 # Without the real ID in machine.json, bootstrap's image check is skipped.
+# --unsigned: a signed manifest only exists once a release is signed;
+# tests/signature.sh covers that path.
 grep -q "\"image_digest\": \"$id\"" "$work/holder/machine.json"
 enc=$(cd "$work/holder" && ls *.enc)
-(cd "$work/holder" && sh ./bootstrap-linux.sh decrypt "$enc" -s shares -o out.zip </dev/null)
+(cd "$work/holder" && sh ./bootstrap-linux.sh --unsigned decrypt "$enc" -s shares -o out.zip </dev/null)
 cmp "$work/in.zip" "$work/holder/out.zip"
 echo "offline: archive decrypted by the image it carried"
 
