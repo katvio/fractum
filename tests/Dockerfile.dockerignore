@@ -1,0 +1,6 @@
+.git
+**/__pycache__
+**/*.so
+shares/
+*.enc
+fractum-image.tar
