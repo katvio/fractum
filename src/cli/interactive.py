@@ -1,273 +1,48 @@
-import json
-from pathlib import Path
+"""Guided mode, for the person who decrypts years later without ever having encrypted.
 
-import click
+No crypto here: it asks, calls the same encrypt/decrypt as the command line, and
+on an error prints it and asks again instead of exiting (decision 37).
+"""
 
-from src.cli.commands import decrypt, encrypt
+from src.cli.main import decrypt, encrypt, print_decrypt, print_encrypt
+from src.errors import FractumError
 
 
-def interactive_mode() -> None:
-    """Interactive mode guiding the user step by step."""
-    click.echo("\n=== Fractum Interactive Mode ===")
+def _ask(prompt: str) -> str:
+    return input(prompt).strip()
 
-    # Mapping choices to functions
-    operations = {
-        1: ("Encrypt a file", interactive_encrypt),
-        2: ("Decrypt a file", interactive_decrypt),
-        3: ("Quit", None),
-    }
 
+def _ask_int(prompt: str) -> int:
     while True:
-        click.echo("\nWhat would you like to do?")
-        for choice, (description, _) in operations.items():
-            click.echo(f"{choice}. {description}")
+        raw = _ask(prompt)
+        if raw.isdigit():
+            return int(raw)
+        print("A number, please.")
 
+
+def menu() -> int:
+    while True:
+        print("\nFractum\n  1  Decrypt a file\n  2  Encrypt a ZIP archive\n  3  Quit")
         try:
-            choice = click.prompt("Your choice", type=int)
-            if choice not in operations:
-                click.echo("Invalid choice. Please enter a number between 1 and 3.")
-                continue
-
-            if choice == 3:  # Quit
-                click.echo("\nGoodbye!")
-                break
-
-            description, operation = operations[choice]
-            click.echo(f"\n=== {description} ===")
-
-            try:
-                if operation is not None and operation():
-                    click.echo("\nOperation completed successfully!")
-            except Exception as e:
-                click.echo(f"\nError: {str(e)}", err=True)
-
-            if not click.confirm(
-                "\nWould you like to perform another operation?", default=None
-            ):
-                click.echo("\nGoodbye!")
-                break
-
-        except ValueError:
-            click.echo("Please enter a valid number.")
-            continue
-
-
-def interactive_encrypt() -> bool:
-    """Interactive mode for encryption."""
-    try:
-        # Ask for file to encrypt
-        input_file = click.prompt(
-            "Full path of the file to encrypt",
-            type=click.Path(exists=True, dir_okay=False, file_okay=True),
-        )
-
-        # Ask if using existing shares
-        use_existing = click.confirm(
-            "Do you want to use existing shares?", default=None
-        )
-        existing_shares = None
-        if use_existing:
-            existing_shares = click.prompt(
-                "Full path of the directory containing existing shares",
-                type=click.Path(exists=True, dir_okay=True, file_okay=False),
-            )
-            # Convert to absolute path
-            existing_shares = str(Path(existing_shares).absolute())
-            click.echo(f"Using existing shares from: {existing_shares}")
-
-            # Check existing shares - examine all files, not just those with specific names
-            share_files = []
-            existing_shares_path = Path(existing_shares).absolute()
-
-            # First try general pattern
-            for file_path in existing_shares_path.glob("*.*"):
-                if file_path.is_file():
-                    try:
-                        with open(file_path, "r") as f:
-                            share_info = json.load(f)
-                            # Check if this is a valid share file by looking for essential fields
-                            if "share_index" in share_info and (
-                                "share_key" in share_info or "share" in share_info
-                            ):
-                                share_files.append(file_path)
-                    except (json.JSONDecodeError, UnicodeDecodeError, IOError):
-                        # Not a valid JSON file, skip it
-                        continue
-
-            # If no files found with general pattern, try specific patterns
-            if not share_files:
-                click.echo(
-                    "No shares found with standard naming. Trying alternative formats..."
-                )
-                for file_pattern in ["share_*.txt", "*.share", "*.json"]:
-                    potential_files = list(existing_shares_path.glob(file_pattern))
-                    if potential_files:
-                        for file_path in potential_files:
-                            try:
-                                with open(file_path, "r") as f:
-                                    share_info = json.load(f)
-                                    if "share_index" in share_info and (
-                                        "share_key" in share_info
-                                        or "share" in share_info
-                                    ):
-                                        share_files.append(file_path)
-                            except (
-                                json.JSONDecodeError,
-                                UnicodeDecodeError,
-                                IOError,
-                            ) as e:
-                                continue
-
-            if not share_files:
-                raise ValueError(
-                    f"No valid share files found in specified directory: {existing_shares}"
-                )
-
-            # Read label from first share
-            with open(share_files[0], "r") as f:
-                share_info = json.load(f)
-                existing_label = share_info.get("label")
-
-            if existing_label:
-                click.echo(f"\nExisting shares found with label: {existing_label}")
-                click.echo("You must use the same label for compatibility")
-                label = existing_label
-                click.echo(f"Label used: {label}")
+            choice = _ask("Choice: ")
+            if choice == "1":
+                enc = _ask("Path to the .enc file: ")
+                how = _ask("Shares from a directory (d) or typed as words (w)? ").lower()
+                if how.startswith("w"):
+                    print_decrypt(decrypt(enc, words=True))
+                else:
+                    print_decrypt(decrypt(enc, shares_dir=_ask("Directory holding the share archives: ")))
+            elif choice == "2":
+                src = _ask("Path to the ZIP archive: ")
+                label = _ask("Label: ")
+                total = _ask_int("Total number of shares (2-16): ")
+                threshold = _ask_int(f"Shares needed to decrypt (2-{total}): ")
+                print_encrypt(encrypt(src, threshold, total, label))
+            elif choice in ("3", "q", "quit"):
+                return 0
             else:
-                label = click.prompt("\nLabel for this share set")
-
-            # Read parameters from existing shares
-            threshold = share_info.get("threshold", 3)
-            # The threshold travels with the share; the number of files in the
-            # directory does not. Counting files announced a 3-of-1 set when only
-            # one share of a 3-of-5 was present, which the sharing layer refused.
-            total_shares = share_info.get("total_shares", threshold)
-            click.echo("Existing shares parameters:")
-            click.echo(f"- Threshold: {threshold}")
-            click.echo(f"- Total shares: {total_shares}")
-
-        else:
-            # Ask for threshold
-            threshold = click.prompt(
-                "Minimum number of shares needed for decryption", type=int
-            )
-            while threshold < 2:
-                click.echo("Threshold must be greater than 1")
-                threshold = click.prompt(
-                    "Minimum number of shares needed for decryption", type=int
-                )
-
-            # Ask for total shares
-            total_shares = click.prompt("Total number of shares to generate", type=int)
-            while total_shares < threshold:
-                click.echo(
-                    f"Total shares must be greater than or equal to threshold ({threshold})"
-                )
-                total_shares = click.prompt(
-                    "Total number of shares to generate", type=int
-                )
-
-            # Ask for label
-            label = click.prompt("Label to identify the shares")
-            if not label:
-                click.echo("Label cannot be empty")
-                return False
-
-        # Ask for verbose mode and metadata format
-        verbose = click.confirm("Do you want to enable verbose mode?", default=None)
-        full_metadata = click.confirm(
-            "Include full metadata in shares? (label, total shares, tool info)",
-            default=False,
-        )
-        bundle_encrypted = click.confirm(
-            "Bundle a copy of the encrypted (.enc) file inside every share ZIP? "
-            "(makes each share self-contained, but duplicates the ciphertext N times)",
-            default=False,
-        )
-
-        # Confirm parameters
-        click.echo("\nEncryption parameters:")
-        click.echo(f"File to encrypt: {input_file}")
-        click.echo(f"Threshold: {threshold}")
-        click.echo(f"Total shares: {total_shares}")
-        click.echo(f"Label: {label}")
-        click.echo(f"Existing shares: {'Yes' if use_existing else 'No'}")
-        if use_existing:
-            click.echo(f"Shares directory: {existing_shares}")
-        click.echo(f"Verbose mode: {'Enabled' if verbose else 'Disabled'}")
-        click.echo(f"Full metadata: {'Yes' if full_metadata else 'No (minimal)'}")
-        click.echo(f"Bundle .enc in shares: {'Yes' if bundle_encrypted else 'No'}")
-
-        # Execute command via Click
-        ctx = click.get_current_context()
-        ctx.invoke(
-            encrypt,
-            input_file=input_file,
-            threshold=threshold,
-            shares=total_shares,
-            label=label,
-            existing_shares=existing_shares,
-            verbose=verbose,
-            full_metadata=full_metadata,
-            bundle_encrypted=bundle_encrypted,
-        )
-        return True
-
-    except Exception as e:
-        click.echo(f"\nError during encryption: {str(e)}", err=True)
-        return False
-
-
-def interactive_decrypt() -> bool:
-    """Interactive mode for decryption."""
-    try:
-        # Ask for file to decrypt
-        input_file = click.prompt(
-            "Full path of the file to decrypt",
-            type=click.Path(exists=True, dir_okay=False, file_okay=True),
-        )
-
-        # Ask if using files or manual entry
-        use_manual = click.confirm(
-            "Enter share keys manually? (No = provide a folder path)",
-            default=None,
-        )
-
-        if use_manual:
-            shares_dir = None
-        else:
-            # Ask for shares directory
-            shares_dir = click.prompt(
-                "Full path of the directory containing shares",
-                type=click.Path(exists=True, dir_okay=True, file_okay=False),
-            )
-            # Convert to absolute path
-            shares_dir = str(Path(shares_dir).absolute())
-            click.echo(f"Using shares directory: {shares_dir}")
-
-        # Ask for verbose mode
-        verbose = click.confirm("Do you want to enable verbose mode?", default=None)
-
-        # Confirm parameters
-        click.echo("\nDecryption parameters:")
-        click.echo(f"File to decrypt: {input_file}")
-        if use_manual:
-            click.echo("Share entry: Manual")
-        else:
-            click.echo(f"Shares directory: {shares_dir}")
-        click.echo(f"Verbose mode: {'Enabled' if verbose else 'Disabled'}")
-
-        # Execute command via Click
-        ctx = click.get_current_context()
-        ctx.invoke(
-            decrypt,
-            input_file=input_file,
-            shares_dir=shares_dir,
-            manual_shares=use_manual,
-            verbose=verbose,
-        )
-        return True
-
-    except Exception as e:
-        click.echo(f"\nError during decryption: {str(e)}", err=True)
-        return False
+                print("Type 1, 2 or 3.")
+        except FractumError as exc:
+            print(f"error: {exc}")
+        except EOFError:
+            return 0

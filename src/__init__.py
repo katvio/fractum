@@ -1,9 +1,8 @@
-def cli():
-    """Main CLI entry point."""
-    from src.cli import cli as _cli
-
-    return _cli()
+"""Fractum: encrypt a ZIP archive and split its key into recoverable shares."""
 
 
-if __name__ == "__main__":
-    cli()
+def cli() -> int:
+    """Console entry point."""
+    from src.cli.main import main
+
+    return main()

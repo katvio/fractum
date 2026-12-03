@@ -6,6 +6,7 @@ env
 __pycache__
 .pytest_cache
 .ruff_cache
+.hypothesis
 .python-version
 .venv
 /data

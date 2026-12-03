@@ -1,0 +1,11 @@
+Fractum 2 share
+set:       535a631dea592e12
+share:     1 of 3
+threshold: 2
+label:     vector
+created:   2026-11-30 00:00
+words:
+  01 minimum   02 work      03 distance  04 regular   05 feature   06 rent
+  07 audit     08 twist     09 apology   10 observe   11 poet      12 cheese
+  13 resemble  14 toilet    15 message   16 three     17 cancel    18 urban
+  19 video     20 history   21 select    22 that      23 toss      24 sick

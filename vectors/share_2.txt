@@ -1,0 +1,11 @@
+Fractum 2 share
+set:       535a631dea592e12
+share:     2 of 3
+threshold: 2
+label:     vector
+created:   2026-11-30 00:00
+words:
+  01 powder    02 gun       03 tenant    04 lawsuit   05 tent      06 skull
+  07 desert    08 leaf      09 tornado   10 small     11 nuclear   12 busy
+  13 mail      14 photo     15 expect    16 grow      17 size      18 coach
+  19 snow      20 salute    21 rookie    22 place     23 fire      24 away

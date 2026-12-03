@@ -1,245 +1,114 @@
-from typing import Any, List, Union
+"""Memory hygiene: no core dumps, the whole process locked in RAM, keys in bytearrays.
 
-from src.utils.integrity import get_enhanced_random_bytes
+What Fractum cannot wipe (copies made by the interpreter or by OpenSSL inside
+cryptography, the words of a share held as str) is covered by the reference
+machine: swap off, init_on_free=1, powered off after use (decision 19, 43).
+"""
+
+import ctypes
+import hmac
+import os
+from typing import Dict, Optional
+
+from src.config import KEY_SIZE
+
+_MCL_CURRENT = 1
+_MCL_FUTURE = 2
+_PR_SET_DUMPABLE = 4
+_PR_GET_DUMPABLE = 3
+
+_libc: Optional[ctypes.CDLL] = None
+
+
+def _get_libc() -> Optional[ctypes.CDLL]:
+    # Loaded by soname, not through ctypes.util.find_library: the latter shells
+    # out to ldconfig, which the release image does not ship, and returned None
+    # there, silently skipping mlockall and prctl.
+    global _libc
+    if _libc is None:
+        for name in ("libc.so.6", None):
+            try:
+                _libc = ctypes.CDLL(name, use_errno=True)
+                break
+            except OSError:
+                continue
+    return _libc
 
 
 def disable_core_dumps() -> bool:
-    """Stop the OS writing a core file if the process crashes.
+    """RLIMIT_CORE and PR_SET_DUMPABLE to zero (decision 15).
 
-    Measured before this existed: RLIMIT_CORE was (-1, -1), unlimited, for the whole
-    time the process held the AES key. A crash at that moment writes the key to disk
-    in a file that survives the process, and mlock does not help — it prevents
-    swapping, not dumping.
-
-    Two mechanisms, because either alone leaves a gap: RLIMIT_CORE stops the kernel
-    writing a core file, and PR_SET_DUMPABLE additionally stops a ptrace attach from
-    a process running as the same user, which is how a reader would get at the
-    memory without a crash at all.
-
-    Returns True when the core limit is confirmed at zero. Callers print a warning
-    on False rather than aborting: refusing to run would be worse than running with
-    a documented weakness on a platform that has no such control.
+    The second setting also stops a process of the same user from attaching
+    with ptrace. Returns True only when both are confirmed.
     """
-    ok = False
-    try:
-        import resource
+    import resource
 
+    try:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         ok = resource.getrlimit(resource.RLIMIT_CORE)[0] == 0
-    except (ImportError, ValueError, OSError):
-        # No resource module (Windows) or a hard limit that cannot be lowered.
+    except (ValueError, OSError):
         ok = False
+    libc = _get_libc()
+    if libc is None:
+        return False
+    libc.prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0)
+    return ok and libc.prctl(_PR_GET_DUMPABLE, 0, 0, 0, 0) == 0
 
+
+def lock_all_memory() -> bool:
+    """mlockall(MCL_CURRENT | MCL_FUTURE): every page, including internal copies.
+
+    Needs --ulimit memlock=-1 on the container. Returns False when the kernel
+    refuses, so the caller can warn; it does not abort.
+    """
+    libc = _get_libc()
+    if libc is None:
+        return False
+    return libc.mlockall(_MCL_CURRENT | _MCL_FUTURE) == 0
+
+
+def secure_clear(buf: bytearray) -> None:
+    """Overwrite a mutable buffer with zeros, in place.
+
+    bytes is refused: it cannot be overwritten, and a silent no-op on key
+    material is worse than an exception.
+    """
+    if isinstance(buf, (bytes, str)):
+        raise TypeError("secure_clear needs a bytearray; bytes and str cannot be wiped")
+    view = memoryview(buf)
     try:
-        import ctypes
-        import ctypes.util
-
-        lib = ctypes.util.find_library("c")
-        if lib:
-            libc = ctypes.CDLL(lib, use_errno=True)
-            PR_SET_DUMPABLE = 4
-            libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
-    except Exception:
-        # Linux-only; absent elsewhere, and RLIMIT_CORE above carries the main job.
-        pass
-
-    return ok
+        if len(view):
+            ctypes.memset((ctypes.c_char * len(view)).from_buffer(view), 0, len(view))
+    finally:
+        view.release()
 
 
-class SecureMemory:
-    @staticmethod
-    def secure_clear(data: Union[bytearray, str, List[Any], memoryview]) -> None:
-        """Overwrites a mutable buffer in place, several passes then zeros.
-
-        Only mutable buffers can actually be cleared. Passing ``bytes`` used to be
-        accepted: it copied the value into a bytearray, wiped the copy, and left
-        the caller's object untouched, so the call looked correct and did nothing.
-        It now raises, because a silent no-op on key material is worse than a
-        crash. Hold secrets in a ``bytearray`` from the point they are created.
-
-        ``str`` and ``list`` are still accepted for the non-secret bookkeeping the
-        CLI passes in, but neither can be wiped: Python strings are immutable, so
-        that path only drops the reference.
-
-        ATTENTION, piege connu. Sur un `bytes` ou un `str`, qui sont immuables,
-        cette methode ne peut qu'effacer une copie : l'original reste en
-        memoire. Les appels de commands.py passent volontairement par
-        `bytearray(share_bytes)`, donc ils n'effacent rien de reel aujourd'hui.
-
-        Ne pas « corriger » cela en decodant les parts en bytearray sans revoir
-        leur duree de vie : essaye le 2026-08-26, l'effacement devient effectif
-        et casse 14 tests avec « MAC check failed », parce que les parts sont
-        relues apres avoir ete effacees. Le correctif demande de deplacer
-        l'effacement apres le dernier usage, pas de changer le type.
-
-        Args:
-            data: Buffer to clear. A bytearray, or a writable memoryview, is the
-                only case where the original is really overwritten.
-
-        Raises:
-            TypeError: If data is ``bytes`` or a read-only memoryview, which
-                cannot be cleared.
-        """
-        import gc
-
-        if isinstance(data, bytes):
-            raise TypeError(
-                "secure_clear() cannot clear bytes: they are immutable, so wiping "
-                "them is a no-op that silently leaves the secret in memory. Hold "
-                "the value in a bytearray instead."
-            )
-        if isinstance(data, memoryview) and data.readonly:
-            raise TypeError(
-                "secure_clear() cannot clear a read-only memoryview: wiping it is "
-                "a no-op. Pass a writable buffer instead."
-            )
-
-        # Different overwrite patterns for multiple passes
-        patterns = [
-            0x00,
-            0xFF,
-            0xAA,
-            0x55,  # Binary patterns: zeros, ones, alternating
-            0xF0,
-            0x0F,
-            0xCC,
-            0x33,  # More patterns for additional security
-        ]
-
-        if isinstance(data, str):
-            # Convert string to bytearray for secure clearing
-            byte_data = bytearray(data.encode())
-            SecureMemory.secure_clear(byte_data)
-            # Attempt to clear the original string from memory by filling variable with junk
-            # This is not guaranteed but helps in some cases
-            # Assign a new object with different id to variable
-            data_len = len(data)
-            del data
-            # Create garbage with same size
-            for _ in range(10):  # Multiple garbage creation attempts
-                garbage = "X" * data_len
-                del garbage
-
-        elif isinstance(data, (bytearray, memoryview)):
-            # Multiple overwrite passes with different patterns
-            for pattern in patterns:
-                for i in range(len(data)):
-                    data[i] = pattern
-
-            # Final pass with zeros
-            for i in range(len(data)):
-                data[i] = 0
-
-            # Attempt to release memory
-            data_len = len(data)
-            del data
-
-            # Create and destroy some garbage to encourage memory reuse
-            for _ in range(5):
-                garbage = bytearray(data_len)
-                del garbage
-
-            gc.collect()
-
-        elif isinstance(data, list):
-            # For lists containing sensitive data
-            for i in range(len(data)):
-                if isinstance(data[i], bytes) or (
-                    isinstance(data[i], memoryview) and data[i].readonly
-                ):
-                    # Immutable element: it cannot be overwritten, so the most that
-                    # can be done is drop the list's reference to it. Raising here
-                    # would abort the whole list and leave the mutable elements
-                    # after it untouched, which is strictly worse.
-                    data[i] = None
-                elif isinstance(data[i], (bytearray, str, list, memoryview)):
-                    # Recursively clear complex elements
-                    SecureMemory.secure_clear(data[i])
-                else:
-                    # For simple numeric types, just zero them
-                    try:
-                        data[i] = 0
-                    except TypeError:
-                        # If element is immutable, replace with None
-                        data[i] = None
-
-            # Clear the list itself
-            data.clear()
-            del data
-            gc.collect()
-
-    @classmethod
-    def secure_context(cls, size: int = 32) -> "SecureContext":
-        """Creates a secure context manager for temporary sensitive data.
-
-        Args:
-            size: Size of the secure memory buffer
-
-        Returns:
-            A context manager for secure memory usage
-        """
-        return SecureContext(size)
-
-    @staticmethod
-    def _mlock(buf: bytearray) -> None:
-        """Pin buf to RAM to prevent swap. No-op on failure."""
-        try:
-            import ctypes
-            import ctypes.util
-
-            lib = ctypes.util.find_library("c")
-            if lib:
-                libc = ctypes.CDLL(lib, use_errno=True)
-                addr = ctypes.addressof((ctypes.c_char * len(buf)).from_buffer(buf))
-                libc.mlock(ctypes.c_void_p(addr), ctypes.c_size_t(len(buf)))
-        except Exception:
-            pass
-
-    @staticmethod
-    def _munlock(buf: bytearray) -> None:
-        """Unpin buf from RAM."""
-        try:
-            import ctypes
-            import ctypes.util
-
-            lib = ctypes.util.find_library("c")
-            if lib:
-                libc = ctypes.CDLL(lib, use_errno=True)
-                addr = ctypes.addressof((ctypes.c_char * len(buf)).from_buffer(buf))
-                libc.munlock(ctypes.c_void_p(addr), ctypes.c_size_t(len(buf)))
-        except Exception:
-            pass
-
-    @staticmethod
-    def secure_bytes(length: int = 32) -> bytearray:
-        """Creates a secure bytearray."""
-        buf = bytearray(get_enhanced_random_bytes(length))
-        SecureMemory._mlock(buf)
-        return buf
+def bytes_equal(a: bytearray, b: bytearray) -> bool:
+    """Constant-time comparison of two buffers, without copying them to bytes."""
+    return hmac.compare_digest(a, b)
 
 
-class SecureContext:
-    """Context manager for securely handling sensitive data."""
+def random_key(size: int = KEY_SIZE) -> bytearray:
+    """Read a key from the kernel straight into a bytearray.
 
-    def __init__(self, size: int = 32) -> None:
-        """Initialize secure context with memory buffer.
+    The key never exists as a bytes object, which could not be wiped.
+    """
+    key = bytearray(size)
+    fd = os.open("/dev/urandom", os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        got = 0
+        view = memoryview(key)
+        while got < size:
+            n = os.readv(fd, [view[got:]])
+            if n <= 0:
+                raise OSError("short read from /dev/urandom")
+            got += n
+        view.release()
+    finally:
+        os.close(fd)
+    return key
 
-        Args:
-            size: Size of the secure memory buffer
-        """
-        self.buffer = bytearray(size)
-        self.size = size
 
-    def __enter__(self) -> bytearray:
-        """Enter the context and return secure buffer."""
-        # Initialize with random data
-        random_bytes = get_enhanced_random_bytes(self.size)
-        for i in range(min(len(random_bytes), self.size)):
-            self.buffer[i] = random_bytes[i]
-        SecureMemory._mlock(self.buffer)
-        return self.buffer
-
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        """Exit the context and securely clear the buffer."""
-        SecureMemory._munlock(self.buffer)
-        SecureMemory.secure_clear(self.buffer)
+def protect_process() -> Dict[str, bool]:
+    """Run at the start of every command. Returns what took effect."""
+    return {"core_dumps_off": disable_core_dumps(), "memory_locked": lock_all_memory()}

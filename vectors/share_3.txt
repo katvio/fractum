@@ -1,0 +1,11 @@
+Fractum 2 share
+set:       535a631dea592e12
+share:     3 of 3
+threshold: 2
+label:     vector
+created:   2026-11-30 00:00
+words:
+  01 shell     02 siren     03 reunion   04 blame     05 fashion   06 drift
+  07 grid      08 tired     09 sorry     10 december  11 door      12 gentle
+  13 stereo    14 until     15 female    16 minimum   17 tunnel    18 rack
+  19 situate   20 size      21 catalog   22 champion  23 lumber    24 concert
