@@ -1,0 +1,11 @@
+# Les wheels de packages/ sont épinglés et signés : Dependabot ne les voit pas,
+# et c'est voulu, l'installation hors ligne dépend de ces fichiers exacts. Ce
+# qu'il surveille ici, ce sont les actions de CI, où une version non épinglée
+# est une exécution de code tierce à chaque build.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

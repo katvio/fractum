@@ -1,187 +1,171 @@
-name: Create Release
+name: Release
 
+# Release of a signed tag (V2-31, V2-43, decisions 27 and 32). The workflow
+# reruns every control on the tagged commit, builds the image that goes into
+# every share archive, and signs two attestations through the public sigstore
+# instance, logged and dated in Rekor:
+#   - SLSA build provenance of each released file;
+#   - the results of the controls (predicate below), so anyone can check what
+#     was tested on exactly this commit: gh attestation verify.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Git tag to release (e.g., v1.2.3)'
+        description: 'Signed tag to release (e.g. v2.0.0)'
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
-  verify-and-release:
+  release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write        # create the GitHub release
+      id-token: write        # sigstore signing identity
+      attestations: write    # store the attestations
+      security-events: read  # read the CodeQL analysis of the tagged commit
+    env:
+      TAG: ${{ inputs.tag }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
 
-      - name: Validate tag format
+      - name: Tag format and existence
         run: |
-          TAG="${GITHUB_EVENT_INPUTS_TAG}"
-          if [[ ! $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "❌ Invalid tag format. Expected format: v1.2.3"
-            exit 1
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::invalid tag format, expected v1.2.3"; exit 1
           fi
-          echo "✅ Tag format is valid: $TAG"
-        env:
-          GITHUB_EVENT_INPUTS_TAG: ${{ github.event.inputs.tag }}
+          git fetch origin tag "$TAG" --force
+          git rev-parse --verify "refs/tags/$TAG^{tag}" >/dev/null
+          git checkout --quiet "$TAG"
 
-      - name: Verify tag exists
+      - name: Tag signed by the release key
+        env:
+          GPG_PUBLIC_KEY: ${{ secrets.GPG_PUBLIC_KEY }}
         run: |
-          TAG="${GITHUB_EVENT_INPUTS_TAG}"
-          if ! git rev-parse --verify "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "❌ Tag '$TAG' does not exist in the repository"
-            echo "Available tags:"
-            git tag --sort=-version:refname | head -10
-            exit 1
+          printf '%s\n' "$GPG_PUBLIC_KEY" | gpg --batch --import
+          git tag -v "$TAG"
+
+      - name: Release image (put in every share archive)
+        run: |
+          mkdir dist
+          docker build -t fractum:v2-final .
+          docker save fractum:v2-final --output dist/fractum-image.tar
+          docker image inspect --format '{{.Id}}' fractum:v2-final > image-id.txt
+
+      - name: Suite
+        run: |
+          docker build -f tests/Dockerfile -t fractum-v2-tests .
+          docker run --rm --network none --ulimit memlock=-1 fractum-v2-tests | tee suite.log
+          tail -n 1 suite.log > suite.txt
+
+      - name: Secrets left in memory
+        run: >-
+          docker run --rm --network none --user root --cap-add SYS_PTRACE
+          --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I tests/memscan.py
+          | tee memscan.txt
+
+      - name: C under ASan and UBSan, HMAC-SHA256 vectors
+        run: |
+          docker build --target sanitize -f tests/Dockerfile -t fractum-v2-asan .
+          docker run --rm --network none fractum-v2-asan | tee sanitize.log
+          tail -n 1 sanitize.log > sanitize.txt
+
+      - name: Semgrep (project rules)
+        run: >-
+          docker run --rm -v "$PWD:/src:ro" -w /src
+          semgrep/semgrep@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
+          semgrep --config .semgrep/fractum.yml --metrics=off --error --json src/ recover.py
+          > semgrep.json
+
+      - name: CodeQL analysis of the tagged commit
+        # CodeQL runs on pushes to main; the tagged commit must have been
+        # analysed, otherwise there is nothing to vouch for.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?per_page=100" \
+            --jq "[.[] | select(.commit_sha == \"$sha\") | {category, results_count, created_at}]" > codeql.json
+          cat codeql.json
+          if [ "$(jq length codeql.json)" -lt 2 ]; then
+            echo "::error::no CodeQL analysis (python and c-cpp) for $sha"; exit 1
           fi
-          echo "✅ Tag '$TAG' exists"
-        env:
-          GITHUB_EVENT_INPUTS_TAG: ${{ github.event.inputs.tag }}
 
-      - name: Checkout specific tag
+      - name: Mutation campaign (report attached to the release)
         run: |
-          git checkout ${GITHUB_EVENT_INPUTS_TAG}
-        env:
-          GITHUB_EVENT_INPUTS_TAG: ${{ github.event.inputs.tag }}
+          docker build --target mutation -f tests/Dockerfile -t fractum-v2-mutation .
+          mkdir -p mutation && chmod 777 mutation
+          docker run --rm --cpus "$(nproc)" --memory 6g -v "$PWD/mutation:/out" fractum-v2-mutation "$(nproc)"
+          cp mutation/mutation.txt dist/mutation-report.txt
 
-      - name: Verify GPG signature on tag
-        run: |
-          TAG="${GITHUB_EVENT_INPUTS_TAG}"
-          
-          # Force fetch the complete tag object (not just commit reference)
-          echo "=== Fetching Tag Object ==="
-          git fetch origin tag $TAG --force
-          
-          # Debug: Show what type of object we have
-          echo "=== Tag Object Debug ==="
-          git cat-file -t $TAG
-          echo "Tag points to commit: $(git rev-parse $TAG^{})"
-          echo "Tag object hash: $(git rev-parse $TAG)"
-          echo "=== End Tag Debug ==="
-          
-          # Import public key for verification
-          echo "=== Importing GPG Key ==="
-          echo '${{ secrets.GPG_PUBLIC_KEY }}' > /tmp/pubkey.asc
-          head -3 /tmp/pubkey.asc
-          gpg --import /tmp/pubkey.asc
-          echo "=== GPG Key Imported ==="
-          
-          # Verify the tag is properly signed
-          echo "=== Verifying Tag Signature ==="
-          git tag -v $TAG
-          
-          echo "✅ Tag signature verified"
-          
-          # Cleanup
-          rm /tmp/pubkey.asc
-        env:
-          GITHUB_EVENT_INPUTS_TAG: ${{ github.event.inputs.tag }}
+      - name: Offline path (the image of dist/ loaded from a share archive)
+        # Last: it removes the image from the runner's Docker on purpose.
+        run: sh tests/offline.sh fractum:v2-final | tee offline.txt
 
-      - name: Get version from tag
-        id: get_version
+      - name: Source archive and checksums
         run: |
-          TAG="${GITHUB_EVENT_INPUTS_TAG}"
-          VERSION=${TAG#v}
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-        env:
-          GITHUB_EVENT_INPUTS_TAG: ${{ github.event.inputs.tag }}
+          version=${TAG#v}
+          git archive --format=zip --prefix="fractum-$version/" -o "dist/fractum-$version-source.zip" "$TAG"
+          (cd dist && sha256sum ./* | sed 's| \./| |' > checksums.txt)
+          cat dist/checksums.txt
 
-      - name: Package repository
+      - name: Controls predicate
         run: |
-          mkdir -p dist
-          
-          # Create source package
-          zip -r dist/fractum-${STEPS_GET_VERSION_OUTPUTS_VERSION}-source.zip \
-            src/ \
-            packages/ \
-            tests/ \
-            bootstrap-*.sh \
-            bootstrap-*.ps1 \
-            Dockerfile \
-            .dockerignore \
-            assets \
-            setup.py \
-            README.md \
-            LICENSE \
-            fractum-signing-key.asc \
-            TRADEMARK.md \
-            SECURITY.md \
-            --exclude="*.pyc" \
-            --exclude="__pycache__/*" \
-            --exclude="*.DS_Store" \
-            --exclude=".git/*"
-          
-          # Create checksums
-          cd dist
-          sha256sum fractum-${STEPS_GET_VERSION_OUTPUTS_VERSION}-source.zip > checksums.txt
-        env:
-          STEPS_GET_VERSION_OUTPUTS_VERSION: ${{ steps.get_version.outputs.version }}
-          
-      - name: Extract release notes from tag
-        id: release_notes
-        run: |
-          TAG="${GITHUB_EVENT_INPUTS_TAG}"
-          # Extract release notes from signed tag message
-          NOTES=$(git tag -l --format='%(contents)' $TAG)
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
-        env:
-          GITHUB_EVENT_INPUTS_TAG: ${{ github.event.inputs.tag }}
+          jq -n \
+            --arg tag "$TAG" --arg commit "$(git rev-parse HEAD)" --arg image "$(cat image-id.txt)" \
+            --arg suite "$(cat suite.txt)" --arg sanitize "$(cat sanitize.txt)" \
+            --arg memscan "$(tail -n 1 memscan.txt)" --arg offline "$(tail -n 2 offline.txt | tr '\n' ' ')" \
+            --slurpfile semgrep semgrep.json --slurpfile codeql codeql.json \
+            --slurpfile mutation mutation/mutation.json \
+            '{tag: $tag, commit: $commit, image_id: $image,
+              suite: $suite, sanitize: $sanitize, memscan: $memscan, offline: $offline,
+              semgrep: {findings: ($semgrep[0].results | length)},
+              codeql: $codeql[0],
+              mutation: $mutation[0].totals}' > controls.json
+          cat controls.json
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631  # v2.2.2
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
-          tag_name: ${{ steps.get_version.outputs.tag }}
-          name: Fractum ${{ steps.get_version.outputs.tag }}
-          body: |
-            ## 🔐 Security Verification
-            
-            **GPG Signature:** ✅ This release is cryptographically signed
-            **Key ID:** D009F6290DCFDAB6
-            **Signed by:** S.A.S.U. KATVIO (Fractum Release Signing)
-            
-            ### Verify Release Authenticity
-            ```bash
-            # Import KATVIO public key
-            curl -O https://fractum.katvio.com/fractum-signing-key.asc
-            gpg --import fractum-signing-key.asc
-            
-            # Verify tag signature
-            git tag -v ${{ steps.get_version.outputs.tag }}
-            
-            # Verify package checksum
-            sha256sum -c checksums.txt
-            ```
-            
-            ## 📋 Release Notes
-            ${{ steps.release_notes.outputs.notes }}
-            
-            ## 📦 Download Options
-            - **Source Code:** Use git clone or download ZIP
-            - **Verification:** Always verify GPG signatures before use
-            
-          files: |
-            dist/*
-          draft: false
-          prerelease: false
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          subject-path: dist/*
 
-      - name: Update website release info
+      - name: Attest the controls
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: dist/*
+          predicate-type: https://fractum.katvio.com/attestations/release-controls/v1
+          predicate-path: controls.json
+
+      - name: Release notes from the tag
         run: |
-          echo "🚀 Released Fractum ${STEPS_GET_VERSION_OUTPUTS_VERSION}"
-          echo "Tag: ${STEPS_GET_VERSION_OUTPUTS_TAG}"
-          echo "Signature verified: ✅"
+          {
+            git tag -l --format='%(contents:body)' "$TAG"
+            echo
+            echo '## Verify'
+            echo
+            echo '```sh'
+            echo 'sha256sum -c checksums.txt'
+            echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY"
+            echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY \\"
+            echo '  --predicate-type https://fractum.katvio.com/attestations/release-controls/v1'
+            echo "git tag -v $TAG   # key D009F6290DCFDAB6, https://fractum.katvio.com/fractum-signing-key.asc"
+            echo '```'
+            echo
+            echo '## Controls of this commit'
+            echo
+            echo '```json'
+            cat controls.json
+            echo '```'
+          } > notes.md
+
+      - name: Create the GitHub release
         env:
-          STEPS_GET_VERSION_OUTPUTS_VERSION: ${{ steps.get_version.outputs.version }}
-          STEPS_GET_VERSION_OUTPUTS_TAG: ${{ steps.get_version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" dist/* --title "Fractum $TAG" --notes-file notes.md --verify-tag

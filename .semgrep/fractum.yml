@@ -1,0 +1,86 @@
+# Rules for the mistakes this codebase actually made.
+#
+# They exist because the generic rulesets found none of them: Semgrep's free taint
+# mode is intraprocedural while the key crosses four files, and Bandit reads each
+# AST node in isolation, so neither can express "the original was never wiped".
+# These are syntactic, run in seconds, and catch reappearance rather than discovery.
+#
+#   semgrep --config .semgrep/fractum.yml src/
+
+rules:
+  - id: secure-clear-on-copy
+    languages: [python]
+    severity: ERROR
+    message: >-
+      secure_clear() is given a freshly built copy, so it wipes the copy and leaves
+      the original untouched. Four calls on live key material had this shape, and
+      each read as a successful wipe. Hold the secret in a bytearray from the point
+      it is created and pass that.
+    pattern-either:
+      - pattern: $C.secure_clear(bytearray(...))
+      - pattern: $C.secure_clear(bytes(...))
+
+  - id: share-decode-to-immutable
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Decoded share material must land in a bytearray. bytes cannot be wiped, so a
+      later secure_clear() on it is a no-op that looks correct.
+    patterns:
+      - pattern: $X = base64.b64decode(...)
+      - pattern-not: $X = bytearray(base64.b64decode(...))
+
+  - id: swallowed-diagnostic-on-key-path
+    languages: [python]
+    severity: WARNING
+    message: >-
+      An exception is caught and its message dropped on a path that handles key
+      material. manager.py's "Insufficient number of shares: 1 < 2" was lost this
+      way, and the user saw "No compatible shares found" instead, which sent them
+      looking for a mismatch when they were simply one share short.
+    patterns:
+      # Scoped to combine/reconstruct paths. Scanning a directory and skipping a
+      # non-JSON file silently is correct, and matching that would be pure noise:
+      # it produced three findings, all of them legitimate, on the first run.
+      - pattern-inside: |
+          def $F(...):
+            ...
+      - metavariable-regex:
+          metavariable: $F
+          regex: (?i).*(decrypt|combine|reconstruct|recover).*
+      - pattern: |
+          try:
+            ...
+          except $E as $V:
+            ...
+      - pattern-not: |
+          try:
+            ...
+          except $E as $V:
+            ...
+            <... $V ...>
+      # Reading candidate files out of a directory and skipping the ones that are
+      # not share files is correct behaviour, not a lost diagnostic.
+      - pattern-not-inside: |
+          for $F in $P.glob(...):
+            ...
+
+  - id: wipe-outside-finally
+    languages: [python]
+    severity: WARNING
+    message: >-
+      A key buffer is wiped on the success path only. decrypt() broke out of its
+      label loop with break, leaving the probe key live until the function returned.
+      Put the wipe in a finally so both paths are covered.
+    patterns:
+      - pattern-inside: |
+          try:
+            ...
+          except $E:
+            ...
+            $C.secure_clear($K)
+      - pattern-not-inside: |
+          try:
+            ...
+          finally:
+            ...

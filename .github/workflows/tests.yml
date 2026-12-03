@@ -1,0 +1,153 @@
+name: Tests
+
+# Every job goes through Docker: the image under test is the release image, built
+# from the wheels of packages/, never a pip install on the runner. Each family of
+# defect has its job or its test file; fractum_docs/garde-fous.md says which.
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: Suite, mémoire, hors ligne
+    # Linux only: the Shamir core reads /dev/urandom and the memory protections
+    # go through libc. That is a property of 2.0.0, not a shortcut.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Build the release image
+        # --network none would be the real test of the offline build, but the
+        # Dockerfile pulls its two base images by digest; everything after the
+        # FROM lines installs from packages/ with --no-index.
+        run: docker build -t fractum:v2-final .
+
+      - name: Build the test image
+        run: docker build -f tests/Dockerfile -t fractum-v2-tests .
+
+      - name: Suite (pytest, Wycheproof, BIP39, fuzz, injected faults)
+        # memlock=-1 so mlockall succeeds; the suite checks VmLck, which is how
+        # an mlock that silently did nothing was caught.
+        run: docker run --rm --network none --ulimit memlock=-1 fractum-v2-tests
+
+      - name: Secrets left in memory
+        # Root and SYS_PTRACE because the process under test sets
+        # PR_SET_DUMPABLE=0. The script runs a control with wiping disabled first
+        # and fails if the control finds nothing: a blind scan cannot pass.
+        run: >-
+          docker run --rm --network none --user root --cap-add SYS_PTRACE
+          --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I tests/memscan.py
+
+      - name: Offline path (docker load from a share archive, published vectors)
+        run: sh tests/offline.sh fractum:v2-final
+
+  sanitize:
+    name: C sous ASan et UBSan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Build (compiles the glue with -Werror, runs the HMAC-SHA256 vectors)
+        run: docker build --target sanitize -f tests/Dockerfile -t fractum-v2-asan .
+
+      - name: Suite against the sanitized extension
+        run: docker run --rm --network none fractum-v2-asan
+
+  rules:
+    name: Règles maison (Semgrep)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Run the project's own rules
+        # Not the generic rulesets: they returned 0 findings on code that had four
+        # live no-ops on key material. These rules encode the mistakes this codebase
+        # actually made. Image pinned by digest (semgrep 1.186.0).
+        uses: docker://semgrep/semgrep@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1
+        with:
+          args: semgrep --config .semgrep/fractum.yml --metrics=off --error src/ recover.py
+
+  deps:
+    name: Vulnérabilités des dépendances
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Wheels, CHECKSUMS.sha256, DEPENDENCIES.md and PyPI agree
+        # A wheel changed after it was vendored, or a table that drifted from
+        # packages/, fails here (V2-11, V2-62).
+        run: python3 -I tests/check_dependencies.py --pypi
+
+      - name: Audit the wheels actually shipped
+        # packages/ is frozen and signed, so nothing else would notice a CVE
+        # published after the freeze. build-deps/ is what builds the extension,
+        # tests/requirements.txt what runs the suite.
+        run: |
+          python3 -m pip install --quiet pip-audit==2.10.0
+          for w in packages/*.whl build-deps/*.whl; do
+            basename "$w" | sed 's|-\([0-9][^-]*\)-.*|==\1|'
+          done | sort -u > deps.txt
+          cat tests/requirements.txt >> deps.txt
+          cat deps.txt
+          python3 -m pip_audit -r deps.txt --progress-spinner off
+
+  workflows:
+    name: Workflows (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: actionlint 1.7.12
+        uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+        with:
+          args: -color
+
+  dco:
+    name: DCO (Signed-off-by)
+    # Contributions come in under Apache-2.0 with a Developer Certificate of
+    # Origin (decision "licence", V2-29): every commit of a pull request carries
+    # a Signed-off-by line (git commit -s). Push events are left alone: what
+    # reaches dev or main went through a pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Every commit is signed off
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git show -s --format=%B "$c" | grep -q '^Signed-off-by: .\+ <.\+@.\+>$'; then
+              echo "::error::commit $c has no Signed-off-by line (git commit -s)"
+              missing=1
+            fi
+          done
+          exit "$missing"

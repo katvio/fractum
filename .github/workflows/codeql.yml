@@ -14,11 +14,21 @@ permissions:
 
 jobs:
   analyze:
-    name: Analyze (python)
+    name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # c-cpp since 2.0.0: the Shamir core is the C of bc-shamir and
+        # bc-crypto-base plus our own glue, src/vendor/_shamirmodule.c.
+        include:
+          - language: python
+            build-mode: none
+          - language: c-cpp
+            build-mode: manual
 
     steps:
       - name: Checkout code
@@ -29,9 +39,22 @@ jobs:
       - name: Initialize CodeQL
         uses: github/codeql-action/init@54f647b7e1bb85c95cddabcd46b0c578ec92bc1a  # v4.36.3
         with:
-          languages: python
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Compile the extension and the HMAC test (seen by CodeQL)
+        if: matrix.language == 'c-cpp'
+        # The same sources and flags as setup.py and the sanitize stage, compiled
+        # on the runner's own gcc so CodeQL can trace them.
+        run: |
+          V=src/vendor B=src/vendor/bc-crypto-base
+          PY=$(python3 -c "import sysconfig; print(sysconfig.get_paths()['include'])")
+          gcc -shared -fPIC -O1 -DPy_LIMITED_API=0x030B0000 -I"$PY" -I$V -I$V/bc-shamir -I$B \
+            $V/_shamirmodule.c $V/bc-shamir/shamir.c $V/bc-shamir/hazmat.c $V/bc-shamir/interpolate.c \
+            $B/hmac.c $B/sha2.c $B/memzero.c -o /tmp/_shamir.so
+          gcc -I$B -I$V tests/c/test_hmac.c $B/hmac.c $B/sha2.c $B/memzero.c -o /tmp/test_hmac
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@54f647b7e1bb85c95cddabcd46b0c578ec92bc1a  # v4.36.3
         with:
-          category: "/language:python"
+          category: "/language:${{ matrix.language }}"
