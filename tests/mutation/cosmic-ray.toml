@@ -1,0 +1,11 @@
+# Mutation campaign (V2-44): the three files that hold keys, wipes and checks.
+# mutmut 3 refuses a package named src, mutmut 2 does not start on Python 3.15
+# (Pony ORM), so cosmic-ray. Run by tests/mutation/run.sh.
+[cosmic-ray]
+module-path = ["src/crypto/fileformat.py", "src/crypto/memory.py", "src/shares/shamir.py"]
+timeout = 120.0
+excluded-modules = []
+test-command = "python -m pytest -x -q -p no:cacheprovider -p no:randomly tests/test_guards.py tests/test_v2.py tests/test_faults.py tests/test_reference.py tests/test_fuzz.py --deselect tests/test_v2.py::test_process_protection_takes_effect"
+
+[cosmic-ray.distributor]
+name = "local"
