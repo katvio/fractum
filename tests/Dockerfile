@@ -1,4 +1,7 @@
-# Test image: the release image plus pytest. Tests never enter the release image,
+# Test image: the release image plus pytest. IMAGE names it (fractum-tests builds
+# its own from the commit under campaign).
+ARG IMAGE=fractum:v2-final
+# The release image plus pytest. Tests never enter the release image,
 # which has no pip and no shell: pytest comes from a side stage.
 FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS pytest
 COPY tests/requirements.txt /tmp/requirements.txt
@@ -65,12 +68,14 @@ USER tester
 ENV PYTHONPATH=/pytest FRACTUM_HOME=/app
 ENTRYPOINT ["sh", "/app/tests/mutation/run.sh"]
 
-FROM fractum:v2-final
+FROM ${IMAGE} AS release
+
+FROM release
 COPY --from=pytest /pytest /pytest
 COPY --chown=fractumuser recover.py /app/recover.py
 COPY --chown=fractumuser src/ /app/src/
 COPY --chown=fractumuser tests/ /app/tests/
-COPY --from=fractum:v2-final /usr/local/lib/python3.15/site-packages/src/vendor/_shamir*.so /app/src/vendor/
+COPY --from=release /usr/local/lib/python3.15/site-packages/src/vendor/_shamir*.so /app/src/vendor/
 ENV PYTHONPATH=/pytest
 WORKDIR /app
 ENTRYPOINT ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]

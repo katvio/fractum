@@ -25,7 +25,9 @@ from src.shares import archive, shamir, words
 from src.shares.shamir import Share
 
 ROOT = Path(__file__).resolve().parent.parent
-FUZZ = settings(max_examples=300, derandomize=True, deadline=None,
+# 300 on every PR; the pre-release campaign of fractum-tests raises it.
+EXAMPLES = int(os.environ.get("FRACTUM_FUZZ_EXAMPLES", "300"))
+FUZZ = settings(max_examples=EXAMPLES, derandomize=True, deadline=None,
                 suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 
 GOOD_HEADER = fileformat.Header("x", "2026-12-02 10:00", "00112233aabbccdd", 2, 3, "2.0.0").to_json()
@@ -165,7 +167,7 @@ def sample(tmp_path_factory):
     return d
 
 
-@settings(max_examples=40, derandomize=True, deadline=None,
+@settings(max_examples=max(40, EXAMPLES // 8), derandomize=True, deadline=None,
           suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
 @given(e=edits, cut=st.integers(0, 6000))
 def test_recover_py_on_damaged_enc(sample, tmp_path, e, cut):
@@ -179,7 +181,7 @@ def test_recover_py_on_damaged_enc(sample, tmp_path, e, cut):
     assert not (tmp_path / "doc.zip.part").exists()
 
 
-@settings(max_examples=40, derandomize=True, deadline=None,
+@settings(max_examples=max(40, EXAMPLES // 8), derandomize=True, deadline=None,
           suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(e=edits, cut=st.integers(0, 3000))
 def test_recover_py_on_damaged_share(sample, tmp_path, e, cut):
