@@ -34,7 +34,10 @@ while [ "$i" -lt "$shards" ]; do
   cp -a /app "$work/tree$i"
   # FRACTUM_HOME follows the copy: the share archive ships the tool files with
   # hashes taken from the imported code, and /app would disagree with every mutant.
-  (cd "$work/tree$i" && FRACTUM_HOME="$work/tree$i" nice -n 19 cosmic-ray exec "$cfg" "$work/shard$i.sqlite" >"$work/log$i" 2>&1) &
+  # One basetemp per shard, emptied by pytest at the start of each run: the share
+  # archives of the tests take about 500 MB, and a run killed by a mutant or by the
+  # timeout would otherwise leave them until the disk is full.
+  (cd "$work/tree$i" && FRACTUM_HOME="$work/tree$i" PYTEST_ADDOPTS="--basetemp=$work/tmp$i" nice -n 19 cosmic-ray exec "$cfg" "$work/shard$i.sqlite" >"$work/log$i" 2>&1) &
   i=$((i + 1))
 done
 wait
