@@ -86,6 +86,8 @@ jobs:
           mkdir dist
           docker build -t fractum:v2-final .
           docker save fractum:v2-final --output dist/fractum-image.tar
+          # docker save writes it 0600, and the image's own user reads it below.
+          chmod 644 dist/fractum-image.tar
           docker image inspect --format '{{.Id}}' fractum:v2-final > image-id.txt
 
       - name: Tool manifest (signed afterwards by the holder of the release key)
