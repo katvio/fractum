@@ -6,7 +6,7 @@ FROM python:3.15@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8
 WORKDIR /build
 COPY build-deps/ /build/build-deps/
 RUN (cd /build/build-deps && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
- && pip install --no-cache-dir --no-index --find-links=/build/build-deps setuptools==83.0.0
+ && pip install --no-cache-dir --no-index --find-links=/build/build-deps setuptools==84.1.0
 COPY setup.py README.md /build/
 COPY src/ /build/src/
 RUN pip wheel --no-cache-dir --no-index --no-deps --no-build-isolation -w /wheels .

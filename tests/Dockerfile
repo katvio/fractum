@@ -57,7 +57,7 @@ COPY tests/mutation/requirements.txt /tmp/mutation-requirements.txt
 RUN (cd /app/packages && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
  && (cd /app/build-deps && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
  && pip install --no-cache-dir --no-index --find-links=/app/packages cryptography==50.0.2 mnemonic==0.21 \
- && pip install --no-cache-dir --no-index --find-links=/app/build-deps setuptools==83.0.0 \
+ && pip install --no-cache-dir --no-index --find-links=/app/build-deps setuptools==84.1.0 \
  && pip install --no-cache-dir -r /tmp/mutation-requirements.txt
 COPY --from=pytest /pytest /pytest
 WORKDIR /app

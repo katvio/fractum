@@ -290,7 +290,7 @@ subject to their own licenses and terms:
 • PyCryptodome 3.23.0: BSD-2-Clause AND Public Domain (Unlicense)
 • click 8.1.8: BSD-3-Clause License
 • packaging 26.2: Apache-2.0 OR BSD-2-Clause License
-• setuptools 83.0.0: MIT License
+• setuptools 84.1.0: MIT License
 • wheel 0.47.0: MIT License
 • Python Standard Library: Python Software Foundation License
 

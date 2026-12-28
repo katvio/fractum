@@ -9,7 +9,7 @@ and both `CHECKSUMS.sha256` agree, and that each digest is the one PyPI
 publishes for that file. It runs in CI and again before a release is built.
 
 Choices are recorded in the Fractum V2 workshop (cards V2-53 to V2-62). Verified
-against PyPI on 2026-12-03.
+against PyPI on 2026-12-28.
 
 | Package | Version | Role | Licence | Wheel | SHA-256 | Published on PyPI |
 |---|---|---|---|---|---|---|
@@ -17,7 +17,7 @@ against PyPI on 2026-12-03.
 | cffi | 2.1.1 | Runtime dependency of cryptography | MIT-0 | `cffi-2.1.1-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | `aeae0e330c9f6acd681f647d46cefd30c29f93e3392882e792e82080c9691399` | 2026-08-03 |
 | pycparser | 3.12 | Dependency of cffi; removed from the final image after install | BSD-3-Clause | `pycparser-3.12-py3-none-any.whl` | `a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e` | 2026-10-22 |
 | mnemonic | 0.21 | BIP39 English word list and checksum for the 24-word shares | MIT | `mnemonic-0.21-py3-none-any.whl` | `72dc9de16ec5ef47287237b9b6943da11647a03fe7cf1f139fc3d7c4a7439288` | 2024-01-05 |
-| setuptools | 83.0.0 | Build only (`build-deps/`): compiles the vendored bc-shamir extension; not in the image | MIT | `setuptools-83.0.0-py3-none-any.whl` | `29b23c360f22f414dc7336bb39178cc7bcbf6021ed2733cde173f09dba19abb3` | 2026-07-04 |
+| setuptools | 84.1.0 | Build only (`build-deps/`): compiles the vendored bc-shamir extension; not in the image | MIT | `setuptools-84.1.0-py3-none-any.whl` | `5231689c6ac8156cd155cfb98c3fd6fb252c3e7e9bd3d78b64d3c55f132624c9` | 2026-10-19 |
 
 Vendored C, not a wheel: bc-shamir and bc-crypto-base (Blockchain Commons,
 BSD-2-Clause-Patent), in `src/vendor/`, compiled into `src.vendor._shamir`.
