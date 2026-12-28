@@ -259,14 +259,14 @@ V1 = "this is a Fractum 1.x file; open it with the 1.x tool shipped in its share
 
 
 @pytest.mark.parametrize("head,v1", [
-    (struct.pack("<I", 20) + b'{"version": "1.4.2"}' + bytes(40), True),
-    (struct.pack("<I", 1) + b"{}", True),                       # 6 bytes, the shortest 1.x head
-    (struct.pack("<I", 1) + b"{", False),                       # 5 bytes
-    (struct.pack("<I", MAX_HEADER_SIZE - 1) + b"{" + bytes(20), True),
-    (struct.pack("<I", MAX_HEADER_SIZE) + b"{" + bytes(20), False),
-    (struct.pack("<I", 0) + b"{" + bytes(20), False),
-    (struct.pack("<I", 20) + b"A" + bytes(20), False),
-    (struct.pack("<I", 20) + b"}" + bytes(20), False),
+    (struct.pack(">I", 20) + b'{"version": "1.4.2"}' + bytes(40), True),
+    (struct.pack(">I", 1) + b"{}", True),                       # 6 bytes, the shortest 1.x head
+    (struct.pack(">I", 1) + b"{", False),                       # 5 bytes
+    (struct.pack(">I", MAX_HEADER_SIZE - 1) + b"{" + bytes(20), True),
+    (struct.pack(">I", MAX_HEADER_SIZE) + b"{" + bytes(20), False),
+    (struct.pack(">I", 0) + b"{" + bytes(20), False),
+    (struct.pack(">I", 20) + b"A" + bytes(20), False),
+    (struct.pack(">I", 20) + b"}" + bytes(20), False),
     (bytes([20, 0, 0]) + b"{{" + bytes(20), False),
 ])
 def test_v1_detection(tmp_path, head, v1):

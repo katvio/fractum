@@ -160,7 +160,7 @@ def sample(tmp_path_factory):
     try:
         with zipfile.ZipFile("doc.zip", "w") as z:
             z.writestr("a", os.urandom(5000))
-        cli.encrypt("doc.zip", 2, 2, "rec")
+        cli.encrypt("doc.zip", 2, 2, "rec", no_image=True)
     finally:
         os.chdir(cwd)
         machine.PROC, machine.SYS_NET = saved

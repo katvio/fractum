@@ -54,6 +54,8 @@ def make_zip(path: Path, size: int = 300_000) -> Path:
 
 def encrypt(work, t=3, n=5, label="testament", **kw):
     src = make_zip(work / "doc.zip")
+    if "image_tar" not in kw:
+        kw.setdefault("no_image", True)
     return src, cli.encrypt(str(src), t, n, label, **kw)
 
 
@@ -124,7 +126,7 @@ def test_outputs_are_private_whatever_the_umask(work):
 def test_empty_zip_roundtrip(work):
     src = work / "e.zip"
     zipfile.ZipFile(src, "w").close()
-    r = cli.encrypt(str(src), 2, 2, "empty")
+    r = cli.encrypt(str(src), 2, 2, "empty", no_image=True)
     cli.decrypt(str(r.enc), shares_dir="shares", output="e2.zip")
     assert Path("e2.zip").read_bytes() == src.read_bytes()
 
@@ -163,17 +165,15 @@ def test_over_64_gib_refused_before_writing(work):
         f.write(b"PK\x03\x04")
         f.truncate(GCM_MAX_PLAINTEXT + 1)  # sparse
     with pytest.raises(UsageError, match="64 GiB"):
-        cli.encrypt(str(big), 2, 3, "big")
+        cli.encrypt(str(big), 2, 3, "big", no_image=True)
     assert not Path("big.zip.enc").exists()
     assert not Path("shares").exists()
 
 
-def test_v1_file_is_recognised(work):
-    meta = json.dumps({"version": "1.4.2"}).encode()
-    p = work / "old.enc"
-    p.write_bytes(struct.pack("<I", len(meta)) + meta + os.urandom(64))
-    code = cli.run(["decrypt", str(p), "-s", ".", "-o", "x"])
-    assert code == 1
+def test_v1_file_is_recognised(work, capsys):
+    """A file written by the 1.4.2 image, not one built by the test."""
+    code = cli.run(["decrypt", str(ROOT / "tests/reference/v1.4.2.enc"), "-s", ".", "-o", "x"])
+    assert code == 1 and "Fractum 1.x file" in capsys.readouterr().err
 
 
 def test_streaming_memory_is_constant(work):
@@ -262,7 +262,7 @@ def test_shares_of_another_set_are_ignored(work):
     src, r = encrypt(work, t=2, n=2, label="one")
     first = sorted(Path("shares").iterdir())
     other = make_zip(work / "two.zip")
-    cli.encrypt(str(other), 2, 2, "two", out_dir="shares2")
+    cli.encrypt(str(other), 2, 2, "two", out_dir="shares2", no_image=True)
     sel = work / "sel"
     sel.mkdir()
     (sel / first[0].name).write_bytes(first[0].read_bytes())
@@ -345,13 +345,13 @@ def test_existing_archive_or_symlink_is_refused(work):
 
 def test_encrypt_refuses_existing_enc_and_non_zip(work):
     src, r = encrypt(work)
-    assert cli.run(["encrypt", str(src), "-t", "2", "-n", "3", "-l", "x", "-o", "s2"]) == 1
+    assert cli.run(["encrypt", str(src), "-t", "2", "-n", "3", "-l", "x", "-o", "s2", "--no-image"]) == 1
     exe = work / "a.exe"
     exe.write_bytes(b"MZ\x90\x00" + os.urandom(100))
-    assert cli.run(["encrypt", str(exe), "-t", "2", "-n", "3", "-l", "x"]) == 1
+    assert cli.run(["encrypt", str(exe), "-t", "2", "-n", "3", "-l", "x", "--no-image"]) == 1
     renamed = work / "really_zip.bin"
     make_zip(renamed)
-    assert cli.run(["encrypt", str(renamed), "-t", "2", "-n", "3", "-l", "x", "-o", "s3"]) == 0
+    assert cli.run(["encrypt", str(renamed), "-t", "2", "-n", "3", "-l", "x", "-o", "s3", "--no-image"]) == 0
 
 
 @pytest.mark.parametrize("name", ["/etc/passwd", "../evil", "a/../../evil"])
@@ -374,7 +374,7 @@ def test_received_archive_symlink_and_bomb(tmp_path):
         archive.read_share_from_zip(p)
     b = tmp_path / "b.zip"
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("zeros", bytes(5 * 1024 * 1024))
+        z.writestr("share.txt", bytes(60 * 1024))
     with pytest.raises(UsageError, match="ratio"):
         archive.read_share_from_zip(b)
 
@@ -456,7 +456,7 @@ def test_published_vectors():
 def test_cpu_without_aesni_refused(work):
     (machine.PROC / "cpuinfo").write_text("flags : fpu sse2\n")
     src = make_zip(work / "doc.zip")
-    assert cli.run(["encrypt", str(src), "-t", "2", "-n", "3", "-l", "x"]) == 1
+    assert cli.run(["encrypt", str(src), "-t", "2", "-n", "3", "-l", "x", "--no-image"]) == 1
     assert not Path("doc.zip.enc").exists()
 
 
@@ -492,7 +492,7 @@ def test_core_dumps_off():
 
 def test_summary_without_verbose(work, capsys):
     make_zip(work / "doc.zip")
-    assert cli.run(["encrypt", "doc.zip", "-t", "2", "-n", "3", "-l", "x"]) == 0
+    assert cli.run(["encrypt", "doc.zip", "-t", "2", "-n", "3", "-l", "x", "--no-image"]) == 0
     out = capsys.readouterr().out
     assert "Encrypted: doc.zip.enc" in out and "Threshold: 2 of 3" in out and "share_3-of-3_" in out
 
@@ -594,7 +594,7 @@ def test_oversized_txt_in_share_dir(work):
     Path("shares/fake.txt").write_bytes(b"Fractum 2 share\n" + b"x" * MAX_SHARE_TXT)
     found, rejected = archive.collect_shares(Path("shares"))
     assert len(found) == 2
-    assert [n for n, _ in rejected] == ["fake.txt"]
+    assert [n for n, _ in rejected] == ["fake.txt", "notes.txt"]
 
 
 def test_oversized_share_txt_in_zip(tmp_path):

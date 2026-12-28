@@ -67,11 +67,13 @@ def render_share_txt(share: Share, created: str) -> str:
     )
 
 
+_SET_ID = re.compile(r"[0-9a-f]{16}")
 _FIELD = re.compile(r"^(set|share|threshold|label|created):\s*(.*?)\s*$")
 
 
 def parse_share_txt(text: str, source: str = "") -> Share:
-    lines = text.splitlines()
+    # An editor may have added a byte order mark or blank lines at the top.
+    lines = text.lstrip("\ufeff \t\r\n").splitlines()
     if not lines or lines[0].strip() != "Fractum 2 share":
         raise ShareError("not a Fractum 2 share file")
     fields = {}
@@ -93,6 +95,8 @@ def parse_share_txt(text: str, source: str = "") -> Share:
         set_id = fields["set"]
     except (KeyError, ValueError) as exc:
         raise ShareError(f"share file is missing a field: {exc}") from exc
+    if not _SET_ID.fullmatch(set_id):
+        raise ShareError("the set field is not 16 hexadecimal digits")
     if not (MIN_THRESHOLD <= threshold <= total <= MAX_SHARES and 1 <= num <= total):
         raise ShareError(f"share {num} of {total}, threshold {threshold}: out of range")
     return Share(

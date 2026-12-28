@@ -73,7 +73,7 @@ def _left_behind(d: Path):
 
 
 def test_decrypt_survives_every_injected_failure(work, monkeypatch):
-    cli.encrypt("doc.zip", 2, 2, "faults")
+    cli.encrypt("doc.zip", 2, 2, "faults", no_image=True)
     original = Path("doc.zip").read_bytes()
     calls = _count(monkeypatch, lambda: cli.decrypt("doc.zip.enc", shares_dir="shares", output="out.zip"))
     Path("out.zip").unlink()
@@ -101,7 +101,7 @@ def test_decrypt_survives_every_injected_failure(work, monkeypatch):
 
 
 def test_encrypt_survives_every_injected_failure(work, monkeypatch):
-    calls = _count(monkeypatch, lambda: cli.encrypt("doc.zip", 2, 3, "faults"))
+    calls = _count(monkeypatch, lambda: cli.encrypt("doc.zip", 2, 3, "faults", no_image=True))
     for p in [Path("doc.zip.enc"), *Path("shares").iterdir()]:
         p.unlink()
     assert calls["readinto"] >= 4
@@ -109,7 +109,7 @@ def test_encrypt_survives_every_injected_failure(work, monkeypatch):
         for n in range(1, total + 1):
             monkeypatch.setattr(fileformat, "os", FaultyOS(op, n))
             try:
-                cli.encrypt("doc.zip", 2, 3, "faults")
+                cli.encrypt("doc.zip", 2, 3, "faults", no_image=True)
                 ok = True
             except Exception:
                 ok = False
@@ -136,5 +136,5 @@ def test_encrypt_failure_on_nth_archive_removes_everything(work, monkeypatch):
 
         monkeypatch.setattr(archive, "write_share_archive", flaky)
         with pytest.raises(OSError):
-            cli.encrypt("doc.zip", 2, 3, "faults")
+            cli.encrypt("doc.zip", 2, 3, "faults", no_image=True)
         assert _left_behind(work) == [], k

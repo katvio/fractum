@@ -53,7 +53,7 @@ SCENARIOS = {
         "    return out\n"
         "m.decrypt('doc.zip.enc', words=True, output='out.zip', read_words=typed)\n"
     ),
-    "encrypt": "from src.cli import main as m\nm.encrypt('doc.zip', 2, 2, 'scan', out_dir='new')\n",
+    "encrypt": "from src.cli import main as m\nm.encrypt('doc.zip', 2, 2, 'scan', out_dir='new', no_image=True)\n",
 }
 
 
@@ -65,7 +65,7 @@ def prepare(d: Path) -> bytes:
         z.writestr("a.bin", os.urandom(3 << 20) + marker + os.urandom(4096))
     subprocess.run([sys.executable, "-I", "-c",
                     f"import sys; sys.path.insert(0, {str(APP)!r})\n"
-                    "from src.cli import main as m; m.encrypt('doc.zip', 2, 2, 'scan')"],
+                    "from src.cli import main as m; m.encrypt('doc.zip', 2, 2, 'scan', no_image=True)"],
                    cwd=d, check=True, capture_output=True)
     return marker
 

@@ -108,11 +108,11 @@ def _write_all(fd: int, data: memoryview) -> None:
 
 
 def _detect_v1(head: bytes) -> bool:
-    # 1.x files start with a 4-byte length then a JSON object holding "version".
+    # 1.x files start with a 4-byte big-endian length then a JSON object holding "version".
     if len(head) < 6:
         return False
     try:
-        (n,) = struct.unpack("<I", head[:4])
+        (n,) = struct.unpack(">I", head[:4])
     except struct.error:
         return False
     return 0 < n < MAX_HEADER_SIZE and head[4:5] == b"{"
