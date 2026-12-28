@@ -87,7 +87,52 @@ def test_combinations_are_bounded():
     assert time.monotonic() - start < 5
 
 
-@pytest.mark.parametrize("sizes,threshold", [([1, 1, 1], 2), ([2, 1, 3], 2), ([4] * 5, 3), ([1], 2)])
+def real_shares(threshold, total):
+    key = random_key()
+    parts = shamir.split(key, threshold, total)
+    return key, [Share(i + 1, bytearray(p), f"s{i + 1}") for i, p in enumerate(parts)]
+
+
+def test_each_share_outside_the_key_is_named_with_its_reason():
+    """The valid share 4 stays, the copy of 2 and the share 5 of another key are set aside."""
+    key, (s1, s2, s3, s4, s5) = real_shares(3, 5)
+    bad2 = Share(2, random_key(), "bad2")
+    other = Share(5, random_key(), "s5")
+    got = shamir.recover([s1, s2, s3, s4, bad2, other], 3)
+    assert bytes(got.key) == bytes(key)
+    assert [s.source for s in got.used] == ["s1", "s2", "s3"]
+    assert got.rejected == [("bad2", "share 2 appears twice with different content"),
+                            ("s5", "does not match the other shares (damaged or from another key)")]
+
+
+def test_limits_are_inclusive(monkeypatch):
+    key, (s1, s2, s3) = real_shares(2, 3)
+    copies = [Share(1, random_key(), f"bad{i}") for i in range(MAX_CANDIDATES - 1)]
+    got = shamir.recover([s1, *copies, s2], 2)
+    assert bytes(got.key) == bytes(key) and len(got.rejected) == MAX_CANDIDATES - 1
+    # sizes 2, 2, 1 with a threshold of 2: 2*2 + 2*1 + 2*1 = 8 combinations
+    monkeypatch.setattr(shamir, "MAX_COMBINATIONS", 8)
+    shares = [s1, Share(1, random_key(), "b1"), s2, Share(2, random_key(), "b2"), s3]
+    assert bytes(shamir.recover(shares, 2).key) == bytes(key)
+    monkeypatch.setattr(shamir, "MAX_COMBINATIONS", 7)
+    with pytest.raises(ShareError, match="too many combinations"):
+        shamir.recover(shares, 2)
+
+
+def test_an_identical_copy_is_kept_once_and_the_next_shares_still_count():
+    key, (s1, s2, _) = real_shares(2, 3)
+    got = shamir.recover([s1, Share(1, bytearray(s1.data), "copy"), s2], 2)
+    assert bytes(got.key) == bytes(key) and got.rejected == []
+
+
+def test_too_many_combinations_names_the_numbers_claimed_twice():
+    shares = [Share(n, random_key(), f"{n}-{i}") for n in range(1, 17)
+              for i in range(MAX_CANDIDATES if n <= 10 else 2 if n <= 12 else 1)]
+    with pytest.raises(ShareError, match="claim numbers 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12; remove"):
+        shamir.recover(shares, 8)
+
+
+@pytest.mark.parametrize("sizes,threshold", [([1, 1, 1], 2), ([2, 1, 3], 2), ([4] * 5, 3), ([1], 2), ([1] * 6, 2), ([3] * 8, 4)])
 def test_count_combinations(sizes, threshold):
     import itertools
     import math
