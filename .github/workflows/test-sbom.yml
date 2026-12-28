@@ -1,0 +1,55 @@
+name: TEST ONLY, SBOM attestation
+
+# Throwaway branch for PR 43: runs the SBOM steps of release.yml under a test
+# version number, checks the attestations, and publishes no release.
+on:
+  push:
+    branches: [WhiteStarSupreme/test-sbom-attestation]
+
+permissions:
+  contents: read
+
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Source archive, SBOM and checksums
+        run: |
+          version=0.0.0-sbomtest
+          mkdir dist
+          git archive --format=zip --prefix="fractum-$version/" -o "dist/fractum-$version-source.zip" HEAD
+          python3 -I .github/scripts/release_sbom.py "dist/fractum-$version-source.zip" "v$version" \
+            > "dist/fractum-$version-sbom.cdx.json"
+          echo "SOURCE_ZIP=dist/fractum-$version-source.zip" >> "$GITHUB_ENV"
+          echo "SBOM=dist/fractum-$version-sbom.cdx.json" >> "$GITHUB_ENV"
+          (cd dist && sha256sum ./* | sed 's| \./| |' > checksums.txt)
+          cat dist/checksums.txt
+          (cd dist && sha256sum -c checksums.txt)
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Attest the SBOM of the source archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: ${{ env.SOURCE_ZIP }}
+          sbom-path: ${{ env.SBOM }}
+      - name: Verify both attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "$SOURCE_ZIP" --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF"
+          gh attestation verify "$SOURCE_ZIP" --repo "$GITHUB_REPOSITORY" --predicate-type https://cyclonedx.org/bom \
+            --format json --jq '.[0].verificationResult.statement.predicate' > attested.json
+          jq -S . attested.json > a; jq -S . "$SBOM" > b; cmp a b && echo "attested SBOM = published SBOM"
+          printf x >> "$SOURCE_ZIP"
+          if gh attestation verify "$SOURCE_ZIP" --repo "$GITHUB_REPOSITORY"; then echo "::error::altered file accepted"; exit 1; fi
+          echo "altered file refused"
