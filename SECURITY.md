@@ -40,14 +40,36 @@ different. Replace `X.Y.Z` with the version.
 | Check | What it proves | Command |
 |---|---|---|
 | GPG signature on the tag | A holder of the Katvio release key (`D009F6290DCFDAB6`) published this tag | `git tag -v vX.Y.Z` |
-| Build provenance | The file was built by the release workflow of `katvio/fractum`, from this tag | `gh attestation verify FILE --repo katvio/fractum --signer-workflow katvio/fractum/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z` |
-| SBOM | The wheels and vendored C in the source archive, with the SHA-256 of each file | `gh attestation verify fractum-X.Y.Z-source.zip --repo katvio/fractum --predicate-type https://cyclonedx.org/bom` |
-| Controls | The results of the tests run on this commit | `gh attestation verify FILE --repo katvio/fractum --predicate-type https://fractum.katvio.com/attestations/release-controls/v1` |
+| Build provenance | The file was built by the release workflow of `katvio/fractum`, from this tag | `gh attestation verify FILE` and the options below |
+| SBOM | The wheels and vendored C in the source archive, with the SHA-256 of each file | `gh attestation verify fractum-X.Y.Z-source.zip --predicate-type https://cyclonedx.org/bom` and the options below |
+| Controls | The results of the tests run on this commit | `gh attestation verify FILE --predicate-type https://fractum.katvio.com/attestations/release-controls/v1` and the options below |
+
+Every `gh attestation verify` needs these options. With `--repo` alone, `gh`
+accepts an attestation made by any workflow on any branch. `COMMIT` is what
+`git rev-parse 'vX.Y.Z^{commit}'` prints, once the signature of the tag is checked:
+
+```sh
+--repo katvio/fractum --signer-workflow katvio/fractum/.github/workflows/release.yml \
+--source-ref refs/tags/vX.Y.Z --source-digest COMMIT
+```
 
 The SBOM (`fractum-X.Y.Z-sbom.cdx.json`, CycloneDX 1.6) describes the source
 archive. It does not list what the Docker base image contains. The `gh` commands
 need GitHub CLI and a network connection, so run them before the files reach the
 offline machine.
+
+A share archive is checked with the signed `TOOL_MANIFEST.sha256` it carries.
+Do it by hand, with the key taken from https://fractum.katvio.com, before
+running anything from the archive: `bootstrap-linux.sh` makes the same checks,
+but an altered archive would carry an altered script.
+
+```sh
+gpg --import fractum-signing-key.asc
+gpg --verify TOOL_MANIFEST.sha256.asc TOOL_MANIFEST.sha256
+grep -v '@image$' TOOL_MANIFEST.sha256 | sha256sum --check --strict --quiet
+```
+
+The fingerprint is `179DF24B6E6E3D8AEFD9A795D009F6290DCFDAB6`.
 
 Releases up to and including 1.4.2 carry the GPG signature and the checksum
 only.

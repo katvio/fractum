@@ -12,11 +12,11 @@ __pycache__
 /data
 /shares/
 
-# Tooling local — ne pas committer
+# Local tooling, not to be committed
 .claude/
 _bmad/
 
-# Artefacts des outils de scan IA
+# Output of AI scanning tools
 .vulnhuntr_checkpoint/
 vulnhuntr.log
 reports/

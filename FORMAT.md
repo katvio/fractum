@@ -59,7 +59,8 @@ With `threshold` shares, Lagrange interpolation gives:
 
 The key is valid when `HMAC-SHA256(key = D[4:32], message = S)[0:4] == D[0:4]`.
 A damaged share gives a combination that fails this test; try the other
-combinations of `threshold` shares.
+combinations of `threshold` shares. Two shares may claim the same number with
+different words, one of them being wrong: try each of them in turn.
 
 ## Test vectors
 

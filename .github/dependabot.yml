@@ -1,7 +1,6 @@
-# Les wheels de packages/ sont épinglés et signés : Dependabot ne les voit pas,
-# et c'est voulu, l'installation hors ligne dépend de ces fichiers exacts. Ce
-# qu'il surveille ici, ce sont les actions de CI, où une version non épinglée
-# est une exécution de code tierce à chaque build.
+# The wheels of packages/ are pinned and signed, and the offline install needs
+# those exact files, so Dependabot leaves them alone on purpose. It watches the
+# CI actions, where an unpinned version runs third-party code on every build.
 version: 2
 updates:
   - package-ecosystem: github-actions
