@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# An explicit bash adds pipefail: with the default shell, "suite | tee" succeeds
+# when the suite fails, and the release goes on.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -54,6 +60,16 @@ jobs:
           git fetch origin tag "$TAG" --force
           git rev-parse --verify "refs/tags/$TAG^{tag}" >/dev/null
           git checkout --quiet "$TAG"
+          # A signed tag object keeps its name when the ref is copied: v2.0.0
+          # pushed again as v2.0.1 would still pass git tag -v.
+          name=$(git for-each-ref --format='%(tag)' "refs/tags/$TAG")
+          if [ "$name" != "$TAG" ]; then
+            echo "::error::the tag object is named $name, not $TAG"; exit 1
+          fi
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' src/config.py)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::src/config.py says $version, not ${TAG#v}"; exit 1
+          fi
 
       - name: Tag signed by the release key
         env:
@@ -61,6 +77,9 @@ jobs:
         run: |
           printf '%s\n' "$GPG_PUBLIC_KEY" | gpg --batch --import
           git tag -v "$TAG"
+
+      - name: Wheels are the ones PyPI publishes
+        run: python3 -I tests/check_dependencies.py --pypi
 
       - name: Release image (put in every share archive)
         run: |
@@ -131,6 +150,12 @@ jobs:
         # Last: it removes the image from the runner's Docker on purpose.
         run: sh tests/offline.sh fractum:v2-final | tee offline.txt
 
+      - name: Commands of README.md
+        # Rebuilds and tags its own images: nothing of dist/ comes from here.
+        run: |
+          docker load --input dist/fractum-image.tar
+          sh tests/readme.sh fractum:v2-final
+
       - name: Source archive, SBOM and checksums
         run: |
           version=${TAG#v}
@@ -147,7 +172,7 @@ jobs:
           jq -n \
             --arg tag "$TAG" --arg commit "$(git rev-parse HEAD)" --arg image "$(cat image-id.txt)" \
             --arg suite "$(cat suite.txt)" --arg sanitize "$(cat sanitize.txt)" \
-            --arg memscan "$(tail -n 1 memscan.txt)" --arg offline "$(tail -n 2 offline.txt | tr '\n' ' ')" \
+            --arg memscan "$(tail -n 1 memscan.txt)" --arg offline "$(grep '^offline: ' offline.txt | tr '\n' ' ')" \
             --slurpfile semgrep semgrep.json --slurpfile codeql codeql.json \
             --slurpfile mutation mutation/mutation.json \
             '{tag: $tag, commit: $commit, image_id: $image,
@@ -184,11 +209,15 @@ jobs:
             echo
             echo '```sh'
             echo 'sha256sum -c checksums.txt'
-            echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY"
-            echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY \\"
-            echo '  --predicate-type https://fractum.katvio.com/attestations/release-controls/v1'
-            echo "gh attestation verify ${SOURCE_ZIP#dist/} --repo $GITHUB_REPOSITORY \\"
-            echo '  --predicate-type https://cyclonedx.org/bom'
+            # With --repo alone, gh accepts an attestation made by any workflow
+            # on any branch.
+            for check in fractum-image.tar \
+              "fractum-image.tar --predicate-type https://fractum.katvio.com/attestations/release-controls/v1" \
+              "${SOURCE_ZIP#dist/} --predicate-type https://cyclonedx.org/bom"; do
+              echo "gh attestation verify $check \\"
+              echo "  --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml \\"
+              echo "  --source-ref refs/tags/$TAG --source-digest $(git rev-parse HEAD)"
+            done
             echo "git tag -v $TAG   # key D009F6290DCFDAB6, https://fractum.katvio.com/fractum-signing-key.asc"
             echo 'gpg --verify TOOL_MANIFEST.sha256.asc TOOL_MANIFEST.sha256'
             echo '```'

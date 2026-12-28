@@ -5,7 +5,8 @@
 FROM python:3.15@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8731fb343 AS build
 WORKDIR /build
 COPY build-deps/ /build/build-deps/
-RUN pip install --no-cache-dir --no-index --find-links=/build/build-deps setuptools==83.0.0
+RUN (cd /build/build-deps && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
+ && pip install --no-cache-dir --no-index --find-links=/build/build-deps setuptools==83.0.0
 COPY setup.py README.md /build/
 COPY src/ /build/src/
 RUN pip wheel --no-cache-dir --no-index --no-deps --no-build-isolation -w /wheels .
@@ -19,6 +20,8 @@ RUN (cd /app/packages && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
  && pip install --no-cache-dir --no-index --find-links=/app/packages /tmp/wheels/fractum-*.whl \
  && rm -rf /tmp/wheels
 COPY recover.py FORMAT.md README.md LICENSE TRADEMARK.md SECURITY.md Dockerfile bootstrap-linux.sh setup.py fractum-signing-key.asc /app/
+# So that this Dockerfile also builds from an unzipped share archive.
+COPY build-deps/ /app/build-deps/
 COPY src/ /app/src/
 COPY vectors/ /app/vectors/
 RUN adduser --disabled-password --gecos "" fractumuser && mkdir -p /data && chown fractumuser /data

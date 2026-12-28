@@ -2,11 +2,11 @@
 
 Everything Fractum installs comes from this repository: `packages/` for the
 runtime, `build-deps/` for the build of the Shamir extension. The image build
-installs with `pip --no-index`, after `sha256sum --check --strict` of
-`packages/CHECKSUMS.sha256`, so a wheel changed by a single byte stops the
-build. `tests/check_dependencies.py` checks in CI that the table below, the
-files and `CHECKSUMS.sha256` agree, and that each digest is the one PyPI
-publishes for that file.
+installs with `pip --no-index`, after `sha256sum --check --strict` of the
+`CHECKSUMS.sha256` of each directory, so a wheel changed by a single byte stops
+the build. `tests/check_dependencies.py` checks that the table below, the files
+and both `CHECKSUMS.sha256` agree, and that each digest is the one PyPI
+publishes for that file. It runs in CI and again before a release is built.
 
 Choices are recorded in the Fractum V2 workshop (cards V2-53 to V2-62). Verified
 against PyPI on 2026-12-03.
