@@ -25,6 +25,7 @@ def main(archive: str, tag: str) -> None:
     raw = Path(archive).read_bytes()
     components = []
     vendored: dict[str, list[dict[str, object]]] = {}
+    commits: dict[str, str] = {}
     with zipfile.ZipFile(archive) as z:
         for name in sorted(n for n in z.namelist() if not n.endswith("/")):
             # Paths start with the fractum-<version>/ prefix of git archive.
@@ -44,6 +45,10 @@ def main(archive: str, tag: str) -> None:
                     "hashes": sha256(z.read(name)),
                     "purl": f"pkg:pypi/{project}@{version}?file_name={path.name}",
                 })
+            elif path == PurePosixPath("src/vendor/__init__.py"):
+                # Its docstring names the upstream commit of each vendored library.
+                commits = dict(re.findall(r"^\s+(bc-[a-z-]+)\s+commit ([0-9a-f]{40})$",
+                                          z.read(name).decode(), re.M))
             elif path.parts[:2] == ("src", "vendor") and len(path.parts) > 3:
                 vendored.setdefault(path.parts[2], []).append({
                     "type": "file",
@@ -53,14 +58,22 @@ def main(archive: str, tag: str) -> None:
                 })
     if not components or not vendored:
         sys.exit(f"error: no wheel or no vendored source found in {archive}")
-    # The upstream version of the vendored C is not recorded in the repository,
-    # so it is left out; the digest of each file identifies the code.
+    missing = sorted(set(vendored) - set(commits))
+    if missing:
+        sys.exit(f"error: src/vendor/__init__.py names no upstream commit for {', '.join(missing)}")
+    # Upstream tags no release of these libraries: the version is the commit, and
+    # the digest of each file shows the two pbkdf2/crc32 removals documented there.
     for library, files in sorted(vendored.items()):
+        commit = commits[library]
         components.append({
             "type": "library",
             "bom-ref": f"vendor:{library}",
             "name": library,
+            "version": commit,
             "scope": "required",
+            "purl": f"pkg:github/BlockchainCommons/{library}@{commit}",
+            "externalReferences": [{"type": "vcs",
+                                    "url": f"https://github.com/BlockchainCommons/{library}/tree/{commit}"}],
             "components": files,
         })
 
