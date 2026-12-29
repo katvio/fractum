@@ -2,11 +2,13 @@ name: Release
 
 # Release of a signed tag (V2-31, V2-43, decisions 27 and 32). The workflow
 # reruns every control on the tagged commit, builds the image that goes into
-# every share archive, and signs two attestations through the public sigstore
+# every share archive, and signs three attestations through the public sigstore
 # instance, logged and dated in Rekor:
 #   - SLSA build provenance of each released file;
+#   - the CycloneDX SBOM of the source archive;
 #   - the results of the controls (predicate below), so anyone can check what
 #     was tested on exactly this commit: gh attestation verify.
+# Dispatch it from the tag: gh workflow run release.yml --ref v2.0.0 -f tag=v2.0.0
 on:
   workflow_dispatch:
     inputs:
@@ -35,6 +37,14 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+
+      - name: Dispatched from the tag
+        # The provenance records the ref the workflow was dispatched on. From
+        # main, it would name main's head instead of the tagged commit.
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::dispatched from $GITHUB_REF, expected: gh workflow run release.yml --ref $TAG -f tag=$TAG"; exit 1
+          fi
 
       - name: Tag format and existence
         run: |
@@ -121,10 +131,14 @@ jobs:
         # Last: it removes the image from the runner's Docker on purpose.
         run: sh tests/offline.sh fractum:v2-final | tee offline.txt
 
-      - name: Source archive and checksums
+      - name: Source archive, SBOM and checksums
         run: |
           version=${TAG#v}
           git archive --format=zip --prefix="fractum-$version/" -o "dist/fractum-$version-source.zip" "$TAG"
+          python3 -I .github/scripts/release_sbom.py "dist/fractum-$version-source.zip" "$TAG" \
+            > "dist/fractum-$version-sbom.cdx.json"
+          echo "SOURCE_ZIP=dist/fractum-$version-source.zip" >> "$GITHUB_ENV"
+          echo "SBOM=dist/fractum-$version-sbom.cdx.json" >> "$GITHUB_ENV"
           (cd dist && sha256sum ./* | sed 's| \./| |' > checksums.txt)
           cat dist/checksums.txt
 
@@ -148,6 +162,12 @@ jobs:
         with:
           subject-path: dist/*
 
+      - name: Attest the SBOM of the source archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: ${{ env.SOURCE_ZIP }}
+          sbom-path: ${{ env.SBOM }}
+
       - name: Attest the controls
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
@@ -167,6 +187,8 @@ jobs:
             echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY"
             echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY \\"
             echo '  --predicate-type https://fractum.katvio.com/attestations/release-controls/v1'
+            echo "gh attestation verify ${SOURCE_ZIP#dist/} --repo $GITHUB_REPOSITORY \\"
+            echo '  --predicate-type https://cyclonedx.org/bom'
             echo "git tag -v $TAG   # key D009F6290DCFDAB6, https://fractum.katvio.com/fractum-signing-key.asc"
             echo 'gpg --verify TOOL_MANIFEST.sha256.asc TOOL_MANIFEST.sha256'
             echo '```'

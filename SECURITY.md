@@ -32,6 +32,26 @@ against systems you do not own.
 Fixes land on the latest released minor version. Older versions receive nothing,
 so an upgrade is part of any remediation.
 
+## Verifying a release
+
+From 2.0.0, each release carries four checks. Each one proves something
+different. Replace `X.Y.Z` with the version.
+
+| Check | What it proves | Command |
+|---|---|---|
+| GPG signature on the tag | A holder of the Katvio release key (`D009F6290DCFDAB6`) published this tag | `git tag -v vX.Y.Z` |
+| Build provenance | The file was built by the release workflow of `katvio/fractum`, from this tag | `gh attestation verify FILE --repo katvio/fractum --signer-workflow katvio/fractum/.github/workflows/release.yml --source-ref refs/tags/vX.Y.Z` |
+| SBOM | The wheels and vendored C in the source archive, with the SHA-256 of each file | `gh attestation verify fractum-X.Y.Z-source.zip --repo katvio/fractum --predicate-type https://cyclonedx.org/bom` |
+| Controls | The results of the tests run on this commit | `gh attestation verify FILE --repo katvio/fractum --predicate-type https://fractum.katvio.com/attestations/release-controls/v1` |
+
+The SBOM (`fractum-X.Y.Z-sbom.cdx.json`, CycloneDX 1.6) describes the source
+archive. It does not list what the Docker base image contains. The `gh` commands
+need GitHub CLI and a network connection, so run them before the files reach the
+offline machine.
+
+Releases up to and including 1.4.2 carry the GPG signature and the checksum
+only.
+
 ## What this software does and does not claim
 
 Fractum encrypts a file with AES-256-GCM and splits the encryption key into
