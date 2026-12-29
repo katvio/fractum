@@ -4,7 +4,7 @@ With --pypi, also checks each digest against the one PyPI publishes for that
 exact file (V2-11): a wheel rebuilt or swapped before it was vendored would pass
 the local checks and fail this one. Standard library only, run in CI:
 
-  python3 -I tests/check_dependencies.py --pypi
+  python3 -I checks/check_dependencies.py --pypi
 """
 import hashlib
 import json

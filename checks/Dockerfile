@@ -8,7 +8,7 @@ COPY tests/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --target /pytest -r /tmp/requirements.txt
 
 # C under AddressSanitizer and UndefinedBehaviorSanitizer:
-#   docker build --target sanitize -f tests/Dockerfile -t fractum-v2-asan .
+#   docker build --target sanitize -f checks/Dockerfile -t fractum-v2-asan .
 #   docker run --rm --network none fractum-v2-asan
 # The glue is also compiled with -Wall -Wextra -Werror; bc-shamir is vendored
 # code and keeps its own flags. No memlock here: mlockall on the ASan shadow
@@ -48,12 +48,12 @@ ENTRYPOINT ["python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests", 
             "--deselect", "tests/test_hardening.py::test_recover_py_reads_64_kib_of_share_txt_at_most"]
 
 # Mutation campaign (V2-44), weekly and before a release, never per push:
-#   docker build --target mutation -f tests/Dockerfile -t fractum-v2-mutation .
+#   docker build --target mutation -f checks/Dockerfile -t fractum-v2-mutation .
 #   docker run --rm --cpus 4 --memory 4g -v "$PWD/out:/out" fractum-v2-mutation
 FROM python:3.15@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8731fb343 AS mutation
 COPY packages/ /app/packages/
 COPY build-deps/ /app/build-deps/
-COPY tests/mutation/requirements.txt /tmp/mutation-requirements.txt
+COPY checks/mutation/requirements.txt /tmp/mutation-requirements.txt
 RUN (cd /app/packages && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
  && (cd /app/build-deps && sha256sum --check --strict --quiet CHECKSUMS.sha256) \
  && pip install --no-cache-dir --no-index --find-links=/app/packages cryptography==50.0.2 mnemonic==0.21 \
@@ -64,12 +64,13 @@ WORKDIR /app
 COPY recover.py FORMAT.md README.md LICENSE TRADEMARK.md SECURITY.md Dockerfile bootstrap-linux.sh setup.py fractum-signing-key.asc /app/
 COPY src/ /app/src/
 COPY tests/ /app/tests/
+COPY checks/mutation/ /app/checks/mutation/
 COPY vectors/ /app/vectors/
 RUN python3 setup.py -q build_ext --inplace && ls src/vendor/_shamir*.so \
  && useradd -m tester && mkdir /out && chown -R tester /app /out
 USER tester
 ENV PYTHONPATH=/pytest FRACTUM_HOME=/app
-ENTRYPOINT ["sh", "/app/tests/mutation/run.sh"]
+ENTRYPOINT ["sh", "/app/checks/mutation/run.sh"]
 
 FROM ${IMAGE} AS release
 
@@ -78,6 +79,7 @@ COPY --from=pytest /pytest /pytest
 COPY --chown=fractumuser recover.py /app/recover.py
 COPY --chown=fractumuser src/ /app/src/
 COPY --chown=fractumuser tests/ /app/tests/
+COPY --chown=fractumuser checks/memscan.py /app/checks/memscan.py
 COPY --from=release /usr/local/lib/python3.15/site-packages/src/vendor/_shamir*.so /app/src/vendor/
 ENV PYTHONPATH=/pytest
 WORKDIR /app

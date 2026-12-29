@@ -1,6 +1,7 @@
 # The wheels of packages/ are pinned and signed, and the offline install needs
 # those exact files, so Dependabot leaves them alone on purpose. It watches the
-# CI actions, where an unpinned version runs third-party code on every build.
+# CI actions, where an unpinned version runs third-party code on every build,
+# and the commit of the test suite.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -8,3 +9,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+  # The test suite (katvio/fractum-tests, branch v2), mounted at tests/.
+  - package-ecosystem: gitsubmodule
+    directory: "/"
+    schedule:
+      interval: weekly

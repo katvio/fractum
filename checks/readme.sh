@@ -7,7 +7,7 @@
 # Two things are replaced, both named below: the download of the key, and the
 # Python of the host by the 3.15 image, without network, for recover.py.
 #
-# Usage: tests/readme.sh IMAGE   (an image already built, e.g. fractum:v2-final)
+# Usage: checks/readme.sh IMAGE   (an image already built, e.g. fractum:v2-final)
 set -eu
 image=$1
 root=$(cd "$(dirname "$0")/.." && pwd)

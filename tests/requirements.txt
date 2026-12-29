@@ -1,2 +1,0 @@
-pytest==9.0.3
-hypothesis==6.170.15

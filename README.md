@@ -33,7 +33,7 @@ Fractum encrypts your file with AES-256-GCM, then splits that key into N shares 
 
 Fractum 2 runs in Docker on x86_64 Linux. The container has no network, so it cannot send your secrets anywhere.
 
-The commands below are run by the test suite (`tests/readme.sh`) exactly as written here.
+The commands below are run by the CI (`checks/readme.sh`) exactly as written here.
 
 ### 1. Get the release
 

@@ -3,7 +3,7 @@
 # host: needs gpg and sha256sum, not Docker (a stub stands in for it), not network.
 # A throwaway key plays the release key through FRACTUM_RELEASE_FPR.
 #
-# Usage: sh tests/signature.sh
+# Usage: sh checks/signature.sh
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)

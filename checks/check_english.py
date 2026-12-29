@@ -2,7 +2,7 @@
 
 French written without accents goes through; reviewers still have to look.
 
-  python3 -I tests/check_english.py
+  python3 -I checks/check_english.py
 """
 import re
 import subprocess
@@ -19,7 +19,7 @@ ALLOWED = {"TRADEMARK.md": ("par actions simplifi",)}
 
 def main() -> int:
     errors = 0
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True).stdout
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--recurse-submodules"], check=True, capture_output=True).stdout
     for name in filter(None, tracked.decode().split("\0")):
         path = ROOT / name
         if ACCENTED.search(name):

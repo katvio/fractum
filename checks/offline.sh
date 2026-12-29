@@ -12,7 +12,7 @@
 # only. Step 3 is then done again by two other users, 1001 and root, when sudo
 # is available without a password, as in CI.
 #
-# Usage: tests/offline.sh IMAGE   (an image already built, e.g. fractum:v2-final)
+# Usage: checks/offline.sh IMAGE   (an image already built, e.g. fractum:v2-final)
 set -eu
 image=$1
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,7 +50,7 @@ cp "$work/other/share.txt" "$work/holder/shares/received.txt"
 chmod -R go-rwx "$work/holder"
 # Without the real ID in machine.json, bootstrap's image check is skipped.
 # --unsigned: a signed manifest only exists once a release is signed;
-# tests/signature.sh covers that path.
+# checks/signature.sh covers that path.
 grep -q "\"image_digest\": \"$id\"" "$work/holder/machine.json"
 enc=$(cd "$work/holder" && ls *.enc)
 (cd "$work/holder" && sh ./bootstrap-linux.sh --unsigned decrypt "$enc" -s shares -o out.zip </dev/null)

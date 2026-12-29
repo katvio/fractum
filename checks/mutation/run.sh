@@ -2,7 +2,7 @@
 # Mutation campaign, sharded: cosmic-ray mutates files in place and its local
 # distributor runs one job at a time, so each shard gets its own copy of the tree
 # and its own slice of the session. Writes the report to $OUT (default /out).
-#   docker build --target mutation -f tests/Dockerfile -t fractum-v2-mutation .
+#   docker build --target mutation -f checks/Dockerfile -t fractum-v2-mutation .
 #   docker run --rm --cpus 4 --memory 4g -v "$PWD/mutation-report:/out" fractum-v2-mutation [SHARDS]
 # Never with --ulimit memlock=-1 (see cosmic-ray.toml). Shards default to 4 and
 # are capped by the CPUs the container was given.
@@ -11,7 +11,7 @@ cpus=$(nproc)
 shards=${1:-4}
 [ "$shards" -gt "$cpus" ] && shards=$cpus
 out=${OUT:-/out}
-cfg=/app/tests/mutation/cosmic-ray.toml
+cfg=/app/checks/mutation/cosmic-ray.toml
 work=$(mktemp -d)
 
 cosmic-ray init "$cfg" "$work/full.sqlite"

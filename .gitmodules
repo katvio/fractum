@@ -1,0 +1,4 @@
+[submodule "tests"]
+	path = tests
+	url = https://github.com/katvio/fractum-tests.git
+	branch = v2

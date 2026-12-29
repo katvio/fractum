@@ -7,7 +7,7 @@ PR_SET_DUMPABLE=0, which is precisely what keeps another process of the same
 user out.
 
   docker run --rm --network none --user root --cap-add SYS_PTRACE \
-    --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I tests/memscan.py
+    --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I checks/memscan.py
 
 Each scenario runs twice. First as a control, with secure_clear disabled: the
 scan must find every secret, otherwise it is blind and its zero means nothing.

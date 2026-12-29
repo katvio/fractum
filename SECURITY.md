@@ -41,8 +41,8 @@ different. Replace `X.Y.Z` with the version.
 |---|---|---|
 | GPG signature on the tag | A holder of the Katvio release key (`D009F6290DCFDAB6`) published this tag | `git tag -v vX.Y.Z`; the release workflow also stops when the name signed in the tag or `VERSION` differs from the tag |
 | Build provenance | The file was built by the release workflow of `katvio/fractum`, from this tag | `gh attestation verify FILE` and the options below |
-| SBOM | The wheels and vendored C in the source archive, with the SHA-256 of each file | `gh attestation verify fractum-X.Y.Z-source.zip --predicate-type https://cyclonedx.org/bom` and the options below |
-| Controls | The results of the tests run on this commit | `gh attestation verify FILE --predicate-type https://fractum.katvio.com/attestations/release-controls/v1` and the options below |
+| SBOM | The wheels and vendored C in the source archive, with the SHA-256 of each file, and the commit of the test suite | `gh attestation verify fractum-X.Y.Z-source.zip --predicate-type https://cyclonedx.org/bom` and the options below |
+| Controls | The results of the tests run on this commit, and the commit of `katvio/fractum-tests` they ran from (`tests` field) | `gh attestation verify FILE --predicate-type https://fractum.katvio.com/attestations/release-controls/v1` and the options below |
 
 Every `gh attestation verify` needs these options. With `--repo` alone, `gh`
 accepts an attestation made by any workflow on any branch. `COMMIT` is what
