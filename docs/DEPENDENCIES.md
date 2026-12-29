@@ -13,7 +13,7 @@ against PyPI on 2026-12-28.
 
 | Package | Version | Role | Licence | Wheel | SHA-256 | Published on PyPI |
 |---|---|---|---|---|---|---|
-| cryptography | 50.0.2 | AES-256-GCM (hazmat Cipher, streaming), HKDF-SHA256, through OpenSSL 3 | Apache-2.0 OR BSD-3-Clause | `cryptography-50.0.2-cp315-abi3.abi3t-manylinux_2_34_x86_64.whl` | `e105ab60406787da31fccc883fc0f733af1efd78f0136a4599692c4083a73d0c` | 2026-09-30 |
+| cryptography | 50.0.2 | AES-256-GCM (hazmat Cipher, streaming), HKDF-SHA256, through the OpenSSL 4.0.3 linked into the wheel (listed in the release SBOM) | Apache-2.0 OR BSD-3-Clause | `cryptography-50.0.2-cp315-abi3.abi3t-manylinux_2_34_x86_64.whl` | `e105ab60406787da31fccc883fc0f733af1efd78f0136a4599692c4083a73d0c` | 2026-09-30 |
 | cffi | 2.1.1 | Runtime dependency of cryptography | MIT-0 | `cffi-2.1.1-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.whl` | `aeae0e330c9f6acd681f647d46cefd30c29f93e3392882e792e82080c9691399` | 2026-08-03 |
 | pycparser | 3.12 | Dependency of cffi; removed from the final image after install | BSD-3-Clause | `pycparser-3.12-py3-none-any.whl` | `a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e` | 2026-10-22 |
 | mnemonic | 0.21 | BIP39 English word list and checksum for the 24-word shares | MIT | `mnemonic-0.21-py3-none-any.whl` | `72dc9de16ec5ef47287237b9b6943da11647a03fe7cf1f139fc3d7c4a7439288` | 2024-01-05 |

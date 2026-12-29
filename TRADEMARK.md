@@ -287,11 +287,12 @@ THIRD-PARTY COMPONENTS:
 This software includes or may include third-party libraries and components
 subject to their own licenses and terms:
 
-• PyCryptodome 3.23.0: BSD-2-Clause AND Public Domain (Unlicense)
-• click 8.1.8: BSD-3-Clause License
-• packaging 26.2: Apache-2.0 OR BSD-2-Clause License
-• setuptools 84.1.0: MIT License
-• wheel 0.47.0: MIT License
+• cryptography 50.0.2: Apache-2.0 OR BSD-3-Clause License, with OpenSSL 4.0.3 (Apache-2.0) linked into it
+• mnemonic 0.21: MIT License
+• cffi 2.1.1: MIT-0 License
+• pycparser 3.12: BSD-3-Clause License
+• bc-shamir and bc-crypto-base (Blockchain Commons), vendored C in src/vendor/: BSD-2-Clause Plus Patent License
+• setuptools 84.1.0 (build only, not in the image): MIT License
 • Python Standard Library: Python Software Foundation License
 
 ---

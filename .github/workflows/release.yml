@@ -60,6 +60,11 @@ jobs:
           git fetch origin tag "$TAG" --force
           git rev-parse --verify "refs/tags/$TAG^{tag}" >/dev/null
           git checkout --quiet "$TAG"
+          # The ref check above passes when the tag was moved after the dispatch.
+          built=$(git rev-parse HEAD)
+          if [ "$built" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG is now $built, but this run was dispatched on $GITHUB_SHA: start a new dispatch"; exit 1
+          fi
           # A signed tag object keeps its name when the ref is copied: v2.0.0
           # pushed again as v2.0.1 would still pass git tag -v.
           name=$(git for-each-ref --format='%(tag)' "refs/tags/$TAG")
@@ -166,7 +171,10 @@ jobs:
             > "dist/fractum-$version-sbom.cdx.json"
           echo "SOURCE_ZIP=dist/fractum-$version-source.zip" >> "$GITHUB_ENV"
           echo "SBOM=dist/fractum-$version-sbom.cdx.json" >> "$GITHUB_ENV"
-          (cd dist && sha256sum ./* | sed 's| \./| |' > checksums.txt)
+          # Written outside dist/: sha256sum and the redirection start together, and
+          # ./* could otherwise catch the file being written.
+          (cd dist && sha256sum ./* | sed 's| \./| |' > ../checksums.txt)
+          mv checksums.txt dist/
           cat dist/checksums.txt
 
       - name: Controls predicate
