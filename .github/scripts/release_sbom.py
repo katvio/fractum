@@ -9,6 +9,7 @@ output depends only on the archive and the tag: two runs give the same bytes.
 Standard library only.
 """
 import hashlib
+import io
 import json
 import re
 import sys
@@ -19,6 +20,25 @@ from pathlib import Path, PurePosixPath
 
 def sha256(data: bytes) -> list[dict[str, str]]:
     return [{"alg": "SHA-256", "content": hashlib.sha256(data).hexdigest()}]
+
+
+def bundled_openssl(wheel: bytes, name: str) -> dict[str, object]:
+    """OpenSSL, linked statically into the Rust extension of the cryptography wheel."""
+    with zipfile.ZipFile(io.BytesIO(wheel)) as w:
+        found = {m.group(1).decode() for n in w.namelist() if n.endswith((".so", ".pyd"))
+                 for m in re.finditer(rb"OpenSSL (\d+\.\d+\.\d+[a-z]?) \d+ [A-Z][a-z]+ \d{4}", w.read(n))}
+    if len(found) != 1:
+        sys.exit(f"error: {name}: expected one OpenSSL version in its extension, found {sorted(found)}")
+    version = found.pop()
+    return {
+        "type": "library",
+        "bom-ref": f"openssl:{name}",
+        "name": "openssl",
+        "version": version,
+        "description": f"statically linked into {name}",
+        "purl": f"pkg:generic/openssl@{version}",
+        "cpe": f"cpe:2.3:a:openssl:openssl:{version}:*:*:*:*:*:*:*",
+    }
 
 
 def main(archive: str, tag: str) -> None:
@@ -35,6 +55,7 @@ def main(archive: str, tag: str) -> None:
                 # PEP 427: {name}-{version}(-{build})?-{python}-{abi}-{platform}.whl
                 project, version = path.name.split("-")[:2]
                 project = re.sub(r"[-_.]+", "-", project).lower()
+                wheel = z.read(name)
                 components.append({
                     "type": "library",
                     "bom-ref": f"wheel:{path.name}",
@@ -42,8 +63,10 @@ def main(archive: str, tag: str) -> None:
                     "version": version,
                     # setuptools compiles the extension and is not in the image.
                     "scope": "required" if top == "packages" else "excluded",
-                    "hashes": sha256(z.read(name)),
+                    "hashes": sha256(wheel),
                     "purl": f"pkg:pypi/{project}@{version}?file_name={path.name}",
+                    # Advisories on OpenSSL apply to it: scanners look for this component.
+                    **({"components": [bundled_openssl(wheel, path.name)]} if project == "cryptography" else {}),
                 })
             elif path == PurePosixPath("src/vendor/__init__.py"):
                 # Its docstring names the upstream commit of each vendored library.
