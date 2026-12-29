@@ -2,7 +2,7 @@ name: Tests
 
 # Every job goes through Docker: the image under test is the release image, built
 # from the wheels of packages/, never a pip install on the runner. Each family of
-# defect has its job or its test file; fractum_docs/garde-fous.md says which.
+# defect has its job or its test file.
 on:
   push:
     branches: [main, dev]
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   suite:
-    name: Suite, mémoire, hors ligne
+    name: Suite, memory, offline
     # Linux only: the Shamir core reads /dev/urandom and the memory protections
     # go through libc. That is a property of 2.0.0, not a shortcut.
     runs-on: ubuntu-latest
@@ -24,6 +24,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
+          submodules: true
 
       - name: Build the release image
         # --network none would be the real test of the offline build, but the
@@ -32,7 +33,7 @@ jobs:
         run: docker build -t fractum:v2-final .
 
       - name: Build the test image
-        run: docker build -f tests/Dockerfile -t fractum-v2-tests .
+        run: docker build -f checks/Dockerfile -t fractum-v2-tests .
 
       - name: Suite (pytest, Wycheproof, BIP39, fuzz, injected faults)
         # memlock=-1 so mlockall succeeds; the suite checks VmLck, which is how
@@ -45,37 +46,47 @@ jobs:
         # and fails if the control finds nothing: a blind scan cannot pass.
         run: >-
           docker run --rm --network none --user root --cap-add SYS_PTRACE
-          --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I tests/memscan.py
+          --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I checks/memscan.py
 
       - name: Release signature checked by bootstrap-linux.sh (throwaway key)
-        run: sh tests/signature.sh
+        run: sh checks/signature.sh
 
       - name: Offline path (docker load from a share archive, published vectors)
-        run: sh tests/offline.sh fractum:v2-final
+        # It removes the image; the next step needs it back.
+        run: |
+          docker save fractum:v2-final --output /tmp/image.tar
+          sh checks/offline.sh fractum:v2-final
+
+      - name: Commands of README.md
+        run: |
+          docker load --input /tmp/image.tar
+          sh checks/readme.sh fractum:v2-final
 
   sanitize:
-    name: C sous ASan et UBSan
+    name: C under ASan and UBSan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
+          submodules: true
 
       - name: Build (compiles the glue with -Werror, runs the HMAC-SHA256 vectors)
-        run: docker build --target sanitize -f tests/Dockerfile -t fractum-v2-asan .
+        run: docker build --target sanitize -f checks/Dockerfile -t fractum-v2-asan .
 
       - name: Suite against the sanitized extension
         run: docker run --rm --network none fractum-v2-asan
 
   rules:
-    name: Règles maison (Semgrep)
+    name: Project rules (Semgrep)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
+          submodules: true
 
       - name: Run the project's own rules
         # Not the generic rulesets: they returned 0 findings on code that had four
@@ -86,18 +97,19 @@ jobs:
           args: semgrep --config .semgrep/fractum.yml --metrics=off --error src/ recover.py
 
   deps:
-    name: Vulnérabilités des dépendances
+    name: Dependency vulnerabilities
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
+          submodules: true
 
       - name: Wheels, CHECKSUMS.sha256, DEPENDENCIES.md and PyPI agree
         # A wheel changed after it was vendored, or a table that drifted from
         # packages/, fails here (V2-11, V2-62).
-        run: python3 -I tests/check_dependencies.py --pypi
+        run: python3 -I checks/check_dependencies.py --pypi
 
       - name: Audit the wheels actually shipped
         # packages/ is frozen and signed, so nothing else would notice a CVE
@@ -113,18 +125,22 @@ jobs:
           python3 -m pip_audit -r deps.txt --progress-spinner off
 
   workflows:
-    name: Workflows (actionlint)
+    name: Workflows (actionlint) and English only
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           persist-credentials: false
+          submodules: true
 
       - name: actionlint 1.7.12
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
           args: -color
+
+      - name: No accented character in the tracked files
+        run: python3 -I checks/check_english.py
 
   dco:
     name: DCO (Signed-off-by)
@@ -140,6 +156,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          submodules: true
 
       - name: Every commit is signed off
         env:

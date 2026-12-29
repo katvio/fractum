@@ -25,9 +25,17 @@ MIN_SHARES = 2
 MAX_SHARES = 16  # bc-shamir limit
 MIN_THRESHOLD = 2
 
-# Received archives (decision 24 and the 1.4.2 zip-bomb fix).
+# Several files may claim one share number (a forged or stale copy beside the
+# real one): each distinct content is tried, within these bounds.
+MAX_CANDIDATES = 4
+MAX_COMBINATIONS = 100_000
+
+# The label is one line of share.txt and a field of the .enc header.
+MAX_LABEL = 200
+
+# Received archives (decision 24 and the 1.4.2 zip-bomb fix). The ratio applies
+# to share.txt, the only entry that is read.
 MAX_COMPRESSION_RATIO = 200
-MAX_UNCOMPRESSED_TOTAL = 10 * 1024**3
 # A share.txt is about 1 KiB; anything far larger is not one and is not read whole.
 MAX_SHARE_TXT = 64 * 1024
 

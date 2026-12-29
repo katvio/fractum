@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# An explicit bash adds pipefail: with the default shell, "suite | tee" succeeds
+# when the suite fails, and the release goes on.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -37,6 +43,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+          submodules: true
 
       - name: Dispatched from the tag
         # The provenance records the ref the workflow was dispatched on. From
@@ -54,6 +61,28 @@ jobs:
           git fetch origin tag "$TAG" --force
           git rev-parse --verify "refs/tags/$TAG^{tag}" >/dev/null
           git checkout --quiet "$TAG"
+          # The ref check above passes when the tag was moved after the dispatch.
+          built=$(git rev-parse HEAD)
+          if [ "$built" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG is now $built, but this run was dispatched on $GITHUB_SHA: start a new dispatch"; exit 1
+          fi
+          # The suite lives in katvio/fractum-tests, at the commit recorded in tests/.
+          git submodule update --init --checkout tests
+          tests_commit=$(git rev-parse HEAD:tests)
+          if [ "$(git -C tests rev-parse HEAD)" != "$tests_commit" ]; then
+            echo "::error::tests/ is not at $tests_commit, the commit recorded by $TAG"; exit 1
+          fi
+          echo "TESTS_COMMIT=$tests_commit" >> "$GITHUB_ENV"
+          # A signed tag object keeps its name when the ref is copied: v2.0.0
+          # pushed again as v2.0.1 would still pass git tag -v.
+          name=$(git for-each-ref --format='%(tag)' "refs/tags/$TAG")
+          if [ "$name" != "$TAG" ]; then
+            echo "::error::the tag object is named $name, not $TAG"; exit 1
+          fi
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' src/config.py)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::src/config.py says $version, not ${TAG#v}"; exit 1
+          fi
 
       - name: Tag signed by the release key
         env:
@@ -62,11 +91,16 @@ jobs:
           printf '%s\n' "$GPG_PUBLIC_KEY" | gpg --batch --import
           git tag -v "$TAG"
 
+      - name: Wheels are the ones PyPI publishes
+        run: python3 -I checks/check_dependencies.py --pypi
+
       - name: Release image (put in every share archive)
         run: |
           mkdir dist
           docker build -t fractum:v2-final .
           docker save fractum:v2-final --output dist/fractum-image.tar
+          # docker save writes it 0600, and the image's own user reads it below.
+          chmod 644 dist/fractum-image.tar
           docker image inspect --format '{{.Id}}' fractum:v2-final > image-id.txt
 
       - name: Tool manifest (signed afterwards by the holder of the release key)
@@ -83,19 +117,19 @@ jobs:
 
       - name: Suite
         run: |
-          docker build -f tests/Dockerfile -t fractum-v2-tests .
+          docker build -f checks/Dockerfile -t fractum-v2-tests .
           docker run --rm --network none --ulimit memlock=-1 fractum-v2-tests | tee suite.log
           tail -n 1 suite.log > suite.txt
 
       - name: Secrets left in memory
         run: >-
           docker run --rm --network none --user root --cap-add SYS_PTRACE
-          --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I tests/memscan.py
+          --ulimit memlock=-1 --entrypoint python3 fractum-v2-tests -I checks/memscan.py
           | tee memscan.txt
 
       - name: C under ASan and UBSan, HMAC-SHA256 vectors
         run: |
-          docker build --target sanitize -f tests/Dockerfile -t fractum-v2-asan .
+          docker build --target sanitize -f checks/Dockerfile -t fractum-v2-asan .
           docker run --rm --network none fractum-v2-asan | tee sanitize.log
           tail -n 1 sanitize.log > sanitize.txt
 
@@ -122,35 +156,45 @@ jobs:
 
       - name: Mutation campaign (report attached to the release)
         run: |
-          docker build --target mutation -f tests/Dockerfile -t fractum-v2-mutation .
+          docker build --target mutation -f checks/Dockerfile -t fractum-v2-mutation .
           mkdir -p mutation && chmod 777 mutation
           docker run --rm --cpus "$(nproc)" --memory 6g -v "$PWD/mutation:/out" fractum-v2-mutation "$(nproc)"
           cp mutation/mutation.txt dist/mutation-report.txt
 
       - name: Offline path (the image of dist/ loaded from a share archive)
         # Last: it removes the image from the runner's Docker on purpose.
-        run: sh tests/offline.sh fractum:v2-final | tee offline.txt
+        run: sh checks/offline.sh fractum:v2-final | tee offline.txt
+
+      - name: Commands of README.md
+        # Rebuilds and tags its own images: nothing of dist/ comes from here.
+        run: |
+          docker load --input dist/fractum-image.tar
+          sh checks/readme.sh fractum:v2-final
 
       - name: Source archive, SBOM and checksums
         run: |
           version=${TAG#v}
           git archive --format=zip --prefix="fractum-$version/" -o "dist/fractum-$version-source.zip" "$TAG"
-          python3 -I .github/scripts/release_sbom.py "dist/fractum-$version-source.zip" "$TAG" \
+          python3 -I .github/scripts/release_sbom.py "dist/fractum-$version-source.zip" "$TAG" "$TESTS_COMMIT" \
             > "dist/fractum-$version-sbom.cdx.json"
           echo "SOURCE_ZIP=dist/fractum-$version-source.zip" >> "$GITHUB_ENV"
           echo "SBOM=dist/fractum-$version-sbom.cdx.json" >> "$GITHUB_ENV"
-          (cd dist && sha256sum ./* | sed 's| \./| |' > checksums.txt)
+          # Written outside dist/: sha256sum and the redirection start together, and
+          # ./* could otherwise catch the file being written.
+          (cd dist && sha256sum ./* | sed 's| \./| |' > ../checksums.txt)
+          mv checksums.txt dist/
           cat dist/checksums.txt
 
       - name: Controls predicate
         run: |
           jq -n \
             --arg tag "$TAG" --arg commit "$(git rev-parse HEAD)" --arg image "$(cat image-id.txt)" \
+            --arg tests "https://github.com/katvio/fractum-tests/tree/$TESTS_COMMIT" \
             --arg suite "$(cat suite.txt)" --arg sanitize "$(cat sanitize.txt)" \
-            --arg memscan "$(tail -n 1 memscan.txt)" --arg offline "$(tail -n 2 offline.txt | tr '\n' ' ')" \
+            --arg memscan "$(tail -n 1 memscan.txt)" --arg offline "$(grep '^offline: ' offline.txt | tr '\n' ' ')" \
             --slurpfile semgrep semgrep.json --slurpfile codeql codeql.json \
             --slurpfile mutation mutation/mutation.json \
-            '{tag: $tag, commit: $commit, image_id: $image,
+            '{tag: $tag, commit: $commit, image_id: $image, tests: $tests,
               suite: $suite, sanitize: $sanitize, memscan: $memscan, offline: $offline,
               semgrep: {findings: ($semgrep[0].results | length)},
               codeql: $codeql[0],
@@ -184,11 +228,15 @@ jobs:
             echo
             echo '```sh'
             echo 'sha256sum -c checksums.txt'
-            echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY"
-            echo "gh attestation verify fractum-image.tar --repo $GITHUB_REPOSITORY \\"
-            echo '  --predicate-type https://fractum.katvio.com/attestations/release-controls/v1'
-            echo "gh attestation verify ${SOURCE_ZIP#dist/} --repo $GITHUB_REPOSITORY \\"
-            echo '  --predicate-type https://cyclonedx.org/bom'
+            # With --repo alone, gh accepts an attestation made by any workflow
+            # on any branch.
+            for check in fractum-image.tar \
+              "fractum-image.tar --predicate-type https://fractum.katvio.com/attestations/release-controls/v1" \
+              "${SOURCE_ZIP#dist/} --predicate-type https://cyclonedx.org/bom"; do
+              echo "gh attestation verify $check \\"
+              echo "  --repo $GITHUB_REPOSITORY --signer-workflow $GITHUB_REPOSITORY/.github/workflows/release.yml \\"
+              echo "  --source-ref refs/tags/$TAG --source-digest $(git rev-parse HEAD)"
+            done
             echo "git tag -v $TAG   # key D009F6290DCFDAB6, https://fractum.katvio.com/fractum-signing-key.asc"
             echo 'gpg --verify TOOL_MANIFEST.sha256.asc TOOL_MANIFEST.sha256'
             echo '```'

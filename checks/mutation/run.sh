@@ -2,7 +2,7 @@
 # Mutation campaign, sharded: cosmic-ray mutates files in place and its local
 # distributor runs one job at a time, so each shard gets its own copy of the tree
 # and its own slice of the session. Writes the report to $OUT (default /out).
-#   docker build --target mutation -f tests/Dockerfile -t fractum-v2-mutation .
+#   docker build --target mutation -f checks/Dockerfile -t fractum-v2-mutation .
 #   docker run --rm --cpus 4 --memory 4g -v "$PWD/mutation-report:/out" fractum-v2-mutation [SHARDS]
 # Never with --ulimit memlock=-1 (see cosmic-ray.toml). Shards default to 4 and
 # are capped by the CPUs the container was given.
@@ -11,7 +11,7 @@ cpus=$(nproc)
 shards=${1:-4}
 [ "$shards" -gt "$cpus" ] && shards=$cpus
 out=${OUT:-/out}
-cfg=/app/tests/mutation/cosmic-ray.toml
+cfg=/app/checks/mutation/cosmic-ray.toml
 work=$(mktemp -d)
 
 cosmic-ray init "$cfg" "$work/full.sqlite"
@@ -34,7 +34,10 @@ while [ "$i" -lt "$shards" ]; do
   cp -a /app "$work/tree$i"
   # FRACTUM_HOME follows the copy: the share archive ships the tool files with
   # hashes taken from the imported code, and /app would disagree with every mutant.
-  (cd "$work/tree$i" && FRACTUM_HOME="$work/tree$i" nice -n 19 cosmic-ray exec "$cfg" "$work/shard$i.sqlite" >"$work/log$i" 2>&1) &
+  # One basetemp per shard, emptied by pytest at the start of each run: the share
+  # archives of the tests take about 500 MB, and a run killed by a mutant or by the
+  # timeout would otherwise leave them until the disk is full.
+  (cd "$work/tree$i" && FRACTUM_HOME="$work/tree$i" PYTEST_ADDOPTS="--basetemp=$work/tmp$i" nice -n 19 cosmic-ray exec "$cfg" "$work/shard$i.sqlite" >"$work/log$i" 2>&1) &
   i=$((i + 1))
 done
 wait

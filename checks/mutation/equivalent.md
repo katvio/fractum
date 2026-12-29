@@ -51,3 +51,14 @@ none of these lines is a missing test.
   two different shares are never equal.
 - `Share.threshold` and `Share.total` defaults: every caller passes both.
 - `_overwrite_and_remove`, `while left != 0`: same reason as `decrypt_file`.
+- `_mismatches`, the slice `[: len(combo) - 1]` given any larger bound: for a
+  share whose number is in `combo` the list already holds `len(combo) - 1`
+  shares; otherwise one more point of the same key goes to the interpolation,
+  which still rebuilds the key from valid points and still fails the digest
+  with a wrong one.
+- `_mismatches`, `c.number != number` to `<`, `<=` or `is not`: combinations
+  are tried in increasing order of numbers, so a valid share left outside
+  `combo` always has a number above those it is compared with; `is not` on
+  small ints is interned.
+- `len(known) > 1` to `!= 1`, in `recover` and `_mismatches`: a number in
+  `candidates` has at least one share.

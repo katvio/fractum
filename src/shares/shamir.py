@@ -8,9 +8,9 @@ digest is what lets decrypt try combinations until one checks out (decision 4).
 import itertools
 import secrets
 from dataclasses import dataclass, field
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-from src.config import KEY_SIZE, MAX_SHARES, MIN_SHARES, MIN_THRESHOLD
+from src.config import KEY_SIZE, MAX_CANDIDATES, MAX_COMBINATIONS, MAX_SHARES, MIN_SHARES, MIN_THRESHOLD
 from src.crypto.memory import bytes_equal, secure_clear
 from src.errors import ShareError, UsageError
 from src.vendor import _shamir  # type: ignore[attr-defined]
@@ -77,41 +77,67 @@ def _try(shares: Sequence[Share]) -> Optional[bytearray]:
             secure_clear(out)
 
 
+def count_combinations(sizes: Iterable[int], threshold: int) -> int:
+    """Ways to pick `threshold` numbers, then one candidate for each of them."""
+    ways = [1] + [0] * threshold
+    for size in sizes:
+        for k in range(threshold, 0, -1):
+            ways[k] += ways[k - 1] * size
+    return ways[threshold]
+
+
 def recover(shares: Iterable[Share], threshold: int, rejected: Optional[List[Tuple[str, str]]] = None) -> Recovery:
     """Try combinations of `threshold` shares until bc-shamir's digest checks out.
 
     A damaged share therefore blocks nothing as long as `threshold` valid ones
-    remain. The shares that took part in no valid combination are reported.
+    remain, even when it claims the number of a valid one: every distinct
+    content of a number is a candidate. The shares that do not match the key
+    are reported.
     """
     rejected = list(rejected or [])
-    by_number = {}
+    candidates: Dict[int, List[Share]] = {}
     for s in shares:
-        if s.number in by_number:
-            if not bytes_equal(by_number[s.number].data, s.data):
-                rejected.append((s.source, f"share {s.number} appears twice with different content"))
+        known = candidates.setdefault(s.number, [])
+        if any(bytes_equal(k.data, s.data) for k in known):
             continue
-        by_number[s.number] = s
-    pool = sorted(by_number.values(), key=lambda s: s.number)
+        known.append(s)
     if threshold < MIN_THRESHOLD:
-        raise ShareError("the shares declare a threshold below 2")
-    if len(pool) < threshold:
-        raise ShareError(f"{len(pool)} valid share(s) found, {threshold} needed")
-    for combo in itertools.combinations(pool, threshold):
-        key = _try(combo)
-        if key is not None:
-            # Any other share that agrees with this key is fine; one that does
-            # not is named as damaged.
-            for s in pool:
-                if any(s is c for c in combo):
-                    continue
-                trial = list(combo[:-1]) + [s]
-                check = _try(trial)
-                if check is None or not bytes_equal(check, key):
-                    rejected.append((s.source, "does not match the other shares (damaged or from another key)"))
-                if check is not None:
-                    secure_clear(check)
-            return Recovery(key=key, used=list(combo), rejected=rejected)
+        raise ShareError("the shares declare a threshold below 2", rejected)
+    if len(candidates) < threshold:
+        raise ShareError(f"{len(candidates)} valid share(s) found, {threshold} needed", rejected)
+    for number, known in sorted(candidates.items()):
+        if len(known) > MAX_CANDIDATES:
+            raise ShareError(
+                f"{len(known)} different shares claim number {number} (at most {MAX_CANDIDATES}): "
+                f"keep the right ones among {', '.join(s.source for s in known)}", rejected)
+    if count_combinations((len(k) for k in candidates.values()), threshold) > MAX_COMBINATIONS:
+        twice = ", ".join(str(n) for n, known in sorted(candidates.items()) if len(known) > 1)
+        raise ShareError(f"too many combinations to try: several different shares claim numbers {twice}; "
+                         "remove the wrong copies", rejected)
+    for numbers in itertools.combinations(sorted(candidates), threshold):
+        for combo in itertools.product(*(candidates[n] for n in numbers)):
+            key = _try(combo)
+            if key is not None:
+                rejected += _mismatches(candidates, combo, key)
+                return Recovery(key=key, used=list(combo), rejected=rejected)
     raise ShareError(
-        f"no combination of {threshold} shares among {len(pool)} reconstructs the key; "
-        "at least one share is damaged"
+        f"no combination of {threshold} shares among {sum(map(len, candidates.values()))} reconstructs the key; "
+        "at least one share is damaged", rejected
     )
+
+
+def _mismatches(candidates: Dict[int, List[Share]], combo: Sequence[Share], key: bytearray) -> List[Tuple[str, str]]:
+    """Every share outside `combo` that does not agree with the key it rebuilt."""
+    out = []
+    for number, known in sorted(candidates.items()):
+        for s in known:
+            if any(s is c for c in combo):
+                continue
+            others = [c for c in combo if c.number != number][: len(combo) - 1]
+            check = _try(others + [s])
+            if check is None or not bytes_equal(check, key):
+                out.append((s.source, f"share {number} appears twice with different content" if len(known) > 1
+                            else "does not match the other shares (damaged or from another key)"))
+            if check is not None:
+                secure_clear(check)
+    return out

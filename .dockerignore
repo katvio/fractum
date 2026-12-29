@@ -2,6 +2,7 @@
 **/__pycache__
 **/*.so
 tests/
+checks/
 shares/
 *.enc
 fractum-image.tar

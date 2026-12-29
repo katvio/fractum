@@ -4,7 +4,10 @@ No crypto here: it asks, calls the same encrypt/decrypt as the command line, and
 on an error prints it and asks again instead of exiting (decision 37).
 """
 
-from src.cli.main import decrypt, encrypt, print_decrypt, print_encrypt
+import os
+import sys
+
+from src.cli.main import decrypt, encrypt, print_decrypt, print_encrypt, print_error
 from src.errors import FractumError
 
 
@@ -37,12 +40,14 @@ def menu() -> int:
                 label = _ask("Label: ")
                 total = _ask_int("Total number of shares (2-16): ")
                 threshold = _ask_int(f"Shares needed to decrypt (2-{total}): ")
-                print_encrypt(encrypt(src, threshold, total, label))
+                tar = os.environ.get("FRACTUM_IMAGE_TAR") or _ask(
+                    "Path to fractum-image.tar (empty: archives without the Docker image): ")
+                print_encrypt(encrypt(src, threshold, total, label, image_tar=tar or None, no_image=not tar))
             elif choice in ("3", "q", "quit"):
                 return 0
             else:
                 print("Type 1, 2 or 3.")
         except FractumError as exc:
-            print(f"error: {exc}")
+            print_error(exc, to=sys.stdout)
         except EOFError:
             return 0

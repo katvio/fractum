@@ -4,7 +4,7 @@ With --pypi, also checks each digest against the one PyPI publishes for that
 exact file (V2-11): a wheel rebuilt or swapped before it was vendored would pass
 the local checks and fail this one. Standard library only, run in CI:
 
-  python3 -I tests/check_dependencies.py --pypi
+  python3 -I checks/check_dependencies.py --pypi
 """
 import hashlib
 import json
@@ -30,11 +30,14 @@ def main() -> int:
         errors.append(f"{wheel}: in {'the table' if wheel in table else 'the tree'} only")
 
     sums = {}
-    for line in (ROOT / "packages" / "CHECKSUMS.sha256").read_text().splitlines():
-        digest, name = line.split(maxsplit=1)
-        sums[name.lstrip("*")] = digest
-    for wheel in sorted(set(sums) ^ {n for n, p in files.items() if p.parent.name == "packages"}):
-        errors.append(f"{wheel}: CHECKSUMS.sha256 and packages/ disagree")
+    for d in ("packages", "build-deps"):
+        listed = {}
+        for line in (ROOT / d / "CHECKSUMS.sha256").read_text().splitlines():
+            digest, name = line.split(maxsplit=1)
+            listed[name.lstrip("*")] = digest
+        for wheel in sorted(set(listed) ^ {n for n, p in files.items() if p.parent.name == d}):
+            errors.append(f"{wheel}: {d}/CHECKSUMS.sha256 and {d}/ disagree")
+        sums |= listed
 
     for wheel, path in sorted(files.items()):
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
